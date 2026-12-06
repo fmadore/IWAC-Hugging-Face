@@ -46,6 +46,7 @@ from iwac_common.field_mappers import (
     visibility_metadata,
     extract_added_date,
     get_display_titles,
+    get_external_ids,
     get_literal_values,
     get_value,
     get_value_by_language,
@@ -59,6 +60,7 @@ from iwac_common.hub import (
     get_repo_revision,
     load_hub_columns,
 )
+from iwac_common.schema import EXTERNAL_ID_COLUMNS
 from iwac_common.write_policy import PublicationPolicyError, strict_public_flag
 
 logger = logging.getLogger("upload")
@@ -132,6 +134,8 @@ async def map_index_item(item: Dict[str, Any], api: OmekaApiClient) -> Dict[str,
         # Literals only, where the content subsets use get_value (which also
         # admits linked and URI values); unifying would change values.
         "identifier": get_literal_values(item, "dcterms:identifier"),
+        # The URIs it drops: bare Wikidata, ORCID and OpenAlex ids.
+        **get_external_ids(item, EXTERNAL_ID_COLUMNS["index"]),
         "added_date": extract_added_date(item),  # Date when item was added to Omeka
         "iwac_url": item_page_url(item["o:id"]),
         "thumbnail": thumbnail_url,

@@ -131,6 +131,97 @@ def get_uri_value(item: Dict[str, Any], field: str) -> str:
     return "|".join(uris)
 
 
+#: External authority schemes carried as URIs in ``dcterms:identifier``,
+#: keyed by the flat column that holds their bare ids. A value is recognised by
+#: its URI host, never by position or label; the last path segment must then
+#: match the scheme's id syntax (``https://www.wikidata.org/wiki/Q123`` →
+#: ``Q123``, ``https://orcid.org/0000-0002-1825-0097`` → the ORCID iD,
+#: ``https://openalex.org/W123`` → ``W123``).
+EXTERNAL_ID_SCHEMES: Dict[str, Tuple[frozenset, "re.Pattern[str]"]] = {
+    "wikidata": (
+        frozenset({"www.wikidata.org", "wikidata.org", "m.wikidata.org"}),
+        re.compile(r"^Q[1-9]\d*$"),
+    ),
+    "orcid": (
+        frozenset({"orcid.org", "www.orcid.org"}),
+        re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$"),
+    ),
+    "openalex": (
+        frozenset({"openalex.org", "www.openalex.org", "api.openalex.org"}),
+        # W works, A authors, I institutions, S sources, …
+        re.compile(r"^[A-Z]\d+$"),
+    ),
+}
+
+
+def _identifier_text(value: Dict[str, Any]) -> str:
+    """The URI of one identifier value: ``@id`` for a URI value, else an
+    ``@value`` literal that happens to be written as a URL."""
+    uri = value.get("@id")
+    if isinstance(uri, str) and uri.strip():
+        return uri.strip()
+    literal = value.get("@value")
+    if isinstance(literal, str) and literal.strip().lower().startswith(("http://", "https://")):
+        return literal.strip()
+    return ""
+
+
+def classify_external_id(uri: str) -> Optional[Tuple[str, Optional[str]]]:
+    """``(scheme, bare id)`` for a URI on a known authority host, else ``None``.
+
+    The id is ``None`` when the host is known but the path does not hold a
+    valid id (a Wikidata ``Special:`` page, a truncated ORCID): the value is
+    the scheme's but cannot be exported.
+    """
+    from urllib.parse import urlparse
+
+    try:
+        parsed = urlparse(uri)
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https"):
+        return None
+    host = (parsed.hostname or "").lower()
+    for scheme, (hosts, pattern) in EXTERNAL_ID_SCHEMES.items():
+        if host in hosts:
+            segments = [s for s in parsed.path.split("/") if s]
+            candidate = segments[-1].upper() if segments else ""
+            return scheme, (candidate if pattern.match(candidate) else None)
+    return None
+
+
+def get_external_ids(
+    item: Dict[str, Any],
+    schemes: Tuple[str, ...] = tuple(EXTERNAL_ID_SCHEMES),
+    field: str = "dcterms:identifier",
+) -> Dict[str, str]:
+    """``{column: "id1|id2"}`` of the external authority ids in ``field``.
+
+    One key per requested scheme, ``""`` when the item has none. Several ids of
+    one scheme are kept in source order without duplicates (OpenAlex splits
+    some persons across several author ids). A URI on a known host whose path
+    holds no valid id is logged and skipped rather than exported verbatim.
+    """
+    found: Dict[str, List[str]] = {scheme: [] for scheme in schemes}
+    for value in _values(item, field):
+        uri = _identifier_text(value)
+        if not uri:
+            continue
+        classified = classify_external_id(uri)
+        if classified is None or classified[0] not in found:
+            continue
+        scheme, bare = classified
+        if bare is None:
+            logger.warning(
+                "Item %s: %s URI %r in %s holds no valid id; skipped",
+                item.get("o:id"), scheme, uri, field,
+            )
+            continue
+        if bare not in found[scheme]:
+            found[scheme].append(bare)
+    return {scheme: "|".join(ids) for scheme, ids in found.items()}
+
+
 def get_rights_label(item: Dict[str, Any], field: str = "dcterms:rights") -> str:
     """Rights statements carry a human ``o:label`` beside the ``@id`` URI;
     prefer the label, fall back to the URI, then to ``@value``."""
@@ -221,6 +312,14 @@ def visibility_metadata(item: Dict[str, Any], config_name: str) -> Dict[str, Any
         if any(not isinstance(v, dict) or v.get("is_public") is not True
                for v in populated):
             private.update(set(columns) & present)
+    # External ids are routed value by value: a private ORCID restricts the
+    # ``orcid`` column only, not a public Wikidata id beside it. (``identifier``
+    # itself keeps the property-level rule above.)
+    for value in _values(item, "dcterms:identifier"):
+        classified = classify_external_id(_identifier_text(value))
+        if (classified and classified[0] in present
+                and value.get("is_public") is not True):
+            private.add(classified[0])
     if item.get("_iwac_private_media"):
         private.update({"PDF", "image_url", "thumbnail", "iiif_manifest"} & present)
     return {
@@ -453,6 +552,9 @@ __all__ = [
     "parse_coordinates",
     "get_value_by_language",
     "get_uri_value",
+    "EXTERNAL_ID_SCHEMES",
+    "classify_external_id",
+    "get_external_ids",
     "get_rights_label",
     "is_content_public",
     "visibility_metadata",
