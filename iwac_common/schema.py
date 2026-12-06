@@ -222,6 +222,16 @@ SOURCE_FIELD_COLUMNS = {
     "foaf:birthday": ("Naissance",),
 }
 
+#: External authority ids exported from ``dcterms:identifier`` (issue #68),
+#: per subset, as bare ids pipe-joined beside the ``iwac-*`` ``identifier``.
+#: Only these two subsets' records carry such URIs. Unlike every column in
+#: ``SOURCE_FIELD_COLUMNS``, privacy is decided per value: a private ORCID
+#: restricts ``orcid`` alone (``field_mappers.visibility_metadata``).
+EXTERNAL_ID_COLUMNS: dict[str, tuple[str, ...]] = {
+    "references": ("wikidata", "openalex"),
+    "index": ("wikidata", "orcid", "openalex"),
+}
+
 #: Source-derived columns each subset carries, i.e. the columns a private
 #: Omeka value can restrict through ``field_mappers.visibility_metadata``.
 #: ``SOURCE_FIELD_COLUMNS`` names columns across every subset ("Titre" is
@@ -252,7 +262,7 @@ SOURCE_PRIVACY_COLUMNS: dict[str, frozenset[str]] = {
         "is_part_of", "issue", "language", "nb_pages", "page_end", "page_start",
         "provenance", "pub_date", "pub_date_precision", "pub_year", "publisher",
         "publisher_ids", "review_of", "spatial", "spatial_ids", "subject", "subject_ids",
-        "title", "type", "volume",
+        "title", "type", "volume", *EXTERNAL_ID_COLUMNS["references"],
     }),
     "documents": frozenset({
         "OCR", "PDF", "author", "author_ids", "contributor", "descriptionAI",
@@ -278,7 +288,7 @@ SOURCE_PRIVACY_COLUMNS: dict[str, frozenset[str]] = {
         "A une partie", "Coordonnées", "Date création", "Description", "Genre",
         "Naissance", "Nom", "Partie de", "Prénom", "Relation", "Remplacé par", "Titre",
         "Titre alternatif", "date", "identifier", "latitude", "longitude", "spatial",
-        "thumbnail",
+        "thumbnail", *EXTERNAL_ID_COLUMNS["index"],
     }),
 }
 
@@ -695,6 +705,7 @@ __all__ = [
     "CONTENT_COLUMNS",
     "COUNTRY_ITEM_SETS",
     "DERIVED_FROM",
+    "EXTERNAL_ID_COLUMNS",
     "SOURCE_FIELD_COLUMNS",
     "SOURCE_PRIVACY_COLUMNS",
     "EMBEDDING_VALUE_TYPE",

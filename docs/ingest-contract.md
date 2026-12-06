@@ -67,6 +67,14 @@ private primary media resource also restricts its file/thumbnail/manifest
 pointers. Retired annotation columns preserved from the baseline retain any
 previously known field restrictions.
 
+The external-id columns are the one exception to the property-level rule.
+`wikidata`, `openalex` (`references`, `index`) and `orcid` (`index`) hold the
+bare ids of the `dcterms:identifier` URIs on those hosts
+(`EXTERNAL_ID_COLUMNS` in `iwac_common/schema.py`), and each value is routed
+to its column by host: a private ORCID restricts `orcid` only, while a public
+Wikidata id beside it stays published. `identifier` keeps the conservative
+property-level rule, so any private identifier value still restricts it.
+
 Existing explicitly approved computed derivatives follow the public policy in
 `iwac_common/write_policy.py`; a source-private OCR does not automatically
 withdraw every approved aggregate, embedding or topic output. OCR and

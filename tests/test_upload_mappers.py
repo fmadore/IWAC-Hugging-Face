@@ -28,7 +28,15 @@ ITEM = {
     "o:created": {"@value": "2024-03-14T10:00:00+00:00"},
     "o:resource_class": {"o:id": 36},
     "o:item_set": [{"o:id": 2192}, {"o:id": 23452}, {"o:id": 2193}, {"o:id": 2225}],
-    "dcterms:identifier": [{"@value": "iwac-x-0000001"}],
+    "dcterms:identifier": [
+        {"@value": "iwac-x-0000001"},
+        {"type": "uri", "@id": "https://www.wikidata.org/wiki/Q58165678",
+         "o:label": "Q58165678", "is_public": True},
+        {"type": "uri", "@id": "https://orcid.org/0000-0003-0959-2092",
+         "o:label": "0000-0003-0959-2092", "is_public": True},
+        {"type": "uri", "@id": "https://openalex.org/A5000010243", "is_public": True},
+        {"type": "uri", "@id": "https://openalex.org/A5038145957", "is_public": True},
+    ],
     "dcterms:title": [{"@value": "Un titre"}],
     "dcterms:creator": [
         {"display_title": "Auteur A", "value_resource_id": 11},
@@ -89,10 +97,13 @@ def mapped(monkeypatch):
 def test_every_source_mapped_column_is_in_the_privacy_registry(mapped, subset):
     """A mapped column a private Omeka value can restrict must be in the
     subset's SOURCE_PRIVACY_COLUMNS, or its flag would be dropped (issue #36)."""
-    from iwac_common.schema import SOURCE_FIELD_COLUMNS, SOURCE_PRIVACY_COLUMNS
+    from iwac_common.schema import (
+        EXTERNAL_ID_COLUMNS, SOURCE_FIELD_COLUMNS, SOURCE_PRIVACY_COLUMNS,
+    )
 
     source_columns = set().union(*SOURCE_FIELD_COLUMNS.values()) | {
-        "PDF", "image_url", "thumbnail", "iiif_manifest"}
+        "PDF", "image_url", "thumbnail", "iiif_manifest"} | set().union(
+        *EXTERNAL_ID_COLUMNS.values())
     # country comes from a source property only here (elsewhere: item sets).
     if subset in ("articles", "publications", "audiovisual"):
         source_columns.add("country")
@@ -158,6 +169,32 @@ def test_references_abstract_is_split_by_language(mapped):
     assert row["nb_pages"] == "iv, 250"
     assert row["country"] == "Benin|Nigeria"
     assert row["URL"] == "https://example.org/a"
+
+
+@pytest.mark.parametrize(
+    "subset, expected",
+    [
+        # References take no ORCID column: works have none.
+        ("references", {"wikidata": "Q58165678",
+                        "openalex": "A5000010243|A5038145957"}),
+        ("index", {"wikidata": "Q58165678", "orcid": "0000-0003-0959-2092",
+                   "openalex": "A5000010243|A5038145957"}),
+    ],
+)
+def test_external_ids_are_exported_beside_the_identifier(mapped, subset, expected):
+    row = mapped(subset)
+    assert {k: row[k] for k in expected} == expected
+    if subset == "references":
+        assert "orcid" not in row
+    # The existing column is unchanged: no URI reaches it (references keep
+    # only an ``iwac-reference`` literal, which the fixture lacks).
+    assert row["identifier"] == ("" if subset == "references" else "iwac-x-0000001")
+
+
+@pytest.mark.parametrize("subset", ["articles", "publications", "documents",
+                                    "audiovisual", "images"])
+def test_content_subsets_take_no_external_id_columns(mapped, subset):
+    assert not {"wikidata", "orcid", "openalex"} & set(mapped(subset))
 
 
 def test_country_item_sets_come_from_the_registry(mapped):

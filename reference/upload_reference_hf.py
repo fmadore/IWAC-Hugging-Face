@@ -40,6 +40,7 @@ from iwac_common.field_mappers import (
     visibility_metadata,
     countries_from_item_sets,
     extract_added_date,
+    get_external_ids,
     get_resource_ids,
     get_uri_value,
     get_value,
@@ -49,7 +50,7 @@ from iwac_common.field_mappers import (
 )
 from iwac_common.text_utils import count_words
 from iwac_common.upload_runner import UploadSpec, run_upload
-from iwac_common.schema import COUNTRY_ITEM_SETS
+from iwac_common.schema import COUNTRY_ITEM_SETS, EXTERNAL_ID_COLUMNS
 
 
 # Orchestration (fetch of all 9 reference classes → map loop → outer merge →
@@ -187,6 +188,8 @@ async def map_reference(item: Dict[str, Any], api: OmekaApiClient) -> Dict[str, 
         **visibility_metadata(item, "references"),
         "iwac_url": item_page_url(item["o:id"]),
         "identifier": _get_iwac_identifier(item, "dcterms:identifier"),
+        # Bare Wikidata / OpenAlex ids from the URIs beside the iwac literal.
+        **get_external_ids(item, EXTERNAL_ID_COLUMNS["references"]),
         "added_date": extract_added_date(item),
         "o:resource_class": _get_resource_class(item),
         "title": get_value(item, "dcterms:title"),
