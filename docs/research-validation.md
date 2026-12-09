@@ -187,6 +187,22 @@ units); two non-family pairs sharing an item are resampled independently, a
 dependence the interval does not model. Because `related_articles` lists public
 neighbours only, the calibration describes the public pool.
 
+Excluding the straddling pairs is not neutral for precision. A family never
+straddles, so every excluded pair is a negative: the held-out half keeps all of
+its positives and loses a large share of its negatives, and its precision is
+higher than what the cutoff delivers on the candidate pairs production scores.
+Each chosen cutoff therefore carries three figures in the summary:
+
+- `held_out_half`: item-disjoint and out of sample, but optimistic for
+  precision. Use it for recall.
+- `production_mix`: every pair the fit never saw (held-out half plus straddling
+  pairs), each weighted by the inverse of its class's measured retention
+  (`split.unseen_pair_retention`), so the positive/negative mix matches all
+  scored pairs. **Quote this for operating precision.** It assumes only that,
+  within a class, retention does not depend on the cosine.
+- `all_candidate_pairs_in_sample`: every scored pair, calibration half
+  included; a reference, not a held-out figure.
+
 The current defaults, 0.91 for the prefilter and 0.97 for the near-duplicate
 cutoff, were chosen in 2026-10 on the EmbeddingGemma 2 article vectors by an
 earlier version of this command that split individual pairs. That split let a
@@ -199,8 +215,11 @@ The first family-split run (2026-11-25, `articles`, private revision
 pairs, 1,096 lexical duplicates at Jaccard ≥ 0.45) dealt 298 families to the
 calibration half and 329 to the held-out half, 548 positive pairs each, and
 excluded 64,969 straddling pairs. On the calibration half it chose 0.91 for the
-prefilter and 0.965 for the near-duplicate cutoff. On the held-out half, with
-95% bootstrap intervals over 7,010 units:
+prefilter and 0.965 for the near-duplicate cutoff. That run predates the
+`production_mix` figure, so the precision below is the held-out-half figure
+and overstates operating precision (an all-pairs figure of 85.5 % at 0.965 was
+reported against it in #65 but not re-derived here); re-run before quoting a
+precision. On the held-out half, with 95% bootstrap intervals over 7,010 units:
 
 | Threshold | Selected | Precision | Recall |
 |---|---|---|---|
