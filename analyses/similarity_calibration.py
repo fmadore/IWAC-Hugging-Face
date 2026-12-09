@@ -39,7 +39,9 @@ production scores. Each chosen cutoff therefore also reports
 ``production_mix``: every pair the fit never saw (held-out half plus
 straddling pairs), weighted by the inverse of its class's measured retention
 so the positive/negative mix matches all scored pairs. Quote that figure for
-operating precision; recall is the same either way.
+operating precision; recall is the same either way. The calibration half has
+the same bias, so the cutoffs are chosen on it weighted the same way (by its
+own retention rates).
 
 Runs before ``SPLIT_VERSION`` 2 split individual pairs (a family leaked across
 both halves); version 2 split whole components of the neighbour graph, which on
@@ -179,15 +181,22 @@ def scored_configurations(df: pd.DataFrame, pairs: pd.DataFrame, config_column: 
     return configurations
 
 
-def curve(pairs: pd.DataFrame, label: pd.Series, grid=GRID) -> pd.DataFrame:
-    """Precision and recall of ``cosine >= t`` against the lexical label, per threshold."""
+def curve(pairs: pd.DataFrame, label: pd.Series, grid=GRID,
+          weights: pd.Series | None = None) -> pd.DataFrame:
+    """Precision and recall of ``cosine >= t`` against the lexical label, per threshold.
+
+    ``selected`` is always the raw pair count; ``weights`` (per pair, see
+    :func:`class_weights`) apply to precision and recall only.
+    """
     rows = []
-    positives = int(label.sum())
+    w = pd.Series(1.0, index=label.index) if weights is None else weights.reindex(label.index)
+    positives = float(w[label].sum())
     for threshold in grid:
         selected = pairs["cosine"] >= threshold
-        true_positive = int((selected & label).sum())
+        true_positive = float(w[selected & label].sum())
+        chosen = float(w[selected].sum())
         rows.append({"threshold": float(threshold), "selected": int(selected.sum()),
-                     "precision": true_positive / int(selected.sum()) if selected.any() else None,
+                     "precision": true_positive / chosen if selected.any() and chosen else None,
                      "recall": true_positive / positives if positives else None})
     return pd.DataFrame(rows)
 
@@ -291,7 +300,11 @@ def calibrate(pairs: pd.DataFrame, *, label_jaccard=0.45, target_recall=0.98, ta
     halves = family_halves(pairs, label, seed)
     half, units = halves["side"], halves["unit"]
     fit, held = half == 0, half == 1
-    chosen = choose(curve(pairs[fit], label[fit]), target_recall=target_recall,
+    # The calibration half lacks the straddling negatives too, so its raw
+    # precision would pick a cutoff too low for production (2026-11-25: 0.965,
+    # 0.849 operating precision). Choose on the production class mix instead.
+    fit_weights, _ = class_weights(label, fit)
+    chosen = choose(curve(pairs[fit], label[fit], weights=fit_weights), target_recall=target_recall,
                     target_precision=target_precision)
     held_curve = curve(pairs[held], label[held], grid=[t for t in chosen.values() if t is not None])
     # Every pair the fit never saw: the held-out half plus the straddling pairs
@@ -320,6 +333,7 @@ def calibrate(pairs: pd.DataFrame, *, label_jaccard=0.45, target_recall=0.98, ta
     families = halves["family"]
     split = {"split_version": SPLIT_VERSION,
              "unit": "lexical family (component of label edges); halves are item-disjoint",
+             "choice": "calibration half weighted by inverse class retention to the production mix",
              "families": int(families.nunique()),
              "calibration_families": int(families[fit].nunique()),
              "held_out_families": int(families[held].nunique()),

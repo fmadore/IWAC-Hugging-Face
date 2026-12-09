@@ -208,8 +208,10 @@ from a per-pair split that leaked reprint families across halves; the
 calibration now splits by lexical reprint family into item-disjoint halves
 (the whole neighbour graph is one component, so splitting on it held nothing
 out); do not quote the old recall/precision. Its first run (2026-11-25)
-confirmed 0.91 and chose 0.965 for the near-duplicate cutoff; 0.97 was kept
-(see `docs/research-validation.md` for the held-out figures and why). The image resize must stay the Pillow path in
+chose 0.965 for the near-duplicate cutoff, but from halves stripped of the
+cross-half pairs, all negatives; choosing and reporting on the production class
+mix (2026-12-09, same data) confirms both 0.91 and 0.97 (0.934 operating
+precision, 0.664 recall; see `docs/research-validation.md`). The image resize must stay the Pillow path in
 `image_patches`: transformers.js resizes differently (cosine down to 0.92
 against the reference). Consumers embed queries as
 `task: search result | query: {q}` (`_gemma_encoder.QUERY_PREFIX`). On a CPU a
