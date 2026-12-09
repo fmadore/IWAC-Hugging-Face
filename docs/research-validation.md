@@ -203,6 +203,11 @@ Each chosen cutoff therefore carries three figures in the summary:
 - `all_candidate_pairs_in_sample`: every scored pair, calibration half
   included; a reference, not a held-out figure.
 
+The calibration half has the same bias, so the cutoffs are chosen on it
+weighted the same way, by its own retention rates (`split.choice`). Choosing on
+its raw precision picked a cutoff too low for production (see the 2026-11-25
+run below).
+
 The current defaults, 0.91 for the prefilter and 0.97 for the near-duplicate
 cutoff, were chosen in 2026-10 on the EmbeddingGemma 2 article vectors by an
 earlier version of this command that split individual pairs. That split let a
@@ -214,26 +219,30 @@ The first family-split run (2026-11-25, `articles`, private revision
 `94d357461d2da01d9cfc24667206b3cc7d7ceda3`, code `92a553a`, 130,193 scored
 pairs, 1,096 lexical duplicates at Jaccard ≥ 0.45) dealt 298 families to the
 calibration half and 329 to the held-out half, 548 positive pairs each, and
-excluded 64,969 straddling pairs. On the calibration half it chose 0.91 for the
-prefilter and 0.965 for the near-duplicate cutoff. That run predates the
-`production_mix` figure, so the precision below is the held-out-half figure
-and overstates operating precision (an all-pairs figure of 85.5 % at 0.965 was
-reported against it in #65 but not re-derived here); re-run before quoting a
-precision. On the held-out half, with 95% bootstrap intervals over 7,010 units:
+excluded 64,969 straddling pairs. It chose 0.91 for the prefilter and 0.965
+for the near-duplicate cutoff, and reported 0.904 held-out precision at 0.965.
+Both the choice and that figure came from halves stripped of the straddling
+negatives. On the production mix, 0.965 delivers 0.849 (0.815–0.879), below
+the 0.90 target; over all pairs it is 0.855, the 85.5 % reported in #65.
 
-| Threshold | Selected | Precision | Recall |
+Re-run on 2026-12-09 on the same revision and split (code `f313f7b`), choosing
+on the calibration half weighted to the production mix, the command chose
+**0.91** for the prefilter and **0.97** for the near-duplicate cutoff, the two
+defaults in use. With 95% bootstrap intervals over 7,010 units:
+
+| Threshold | Recall (held-out half) | Precision, production mix | Precision, held-out half |
 |---|---|---|---|
-| 0.91 (prefilter) | 4,192 | 0.127 (0.113–0.144) | 0.974 (0.956–0.991) |
-| 0.965 (near-duplicate) | 436 | 0.904 (0.870–0.932) | 0.719 (0.661–0.776) |
+| 0.91 (prefilter) | 0.974 (0.956–0.991) | 0.069 (0.060–0.079) | 0.127 (0.113–0.144) |
+| 0.97 (near-duplicate) | 0.664 (0.606–0.718) | **0.934** (0.910–0.953) | 0.955 (0.931–0.976) |
 
-The prefilter default is confirmed. The near-duplicate default stays 0.97,
-0.005 above the chosen cutoff: changing it changes the `related_articles`
-configuration hash and so needs a re-run of that stage, and the held-out
-figures were reported for 0.965, not 0.97. No held-out figure exists for 0.97
-itself; the pooled curve (`similarity_calibration_curve.csv`, both halves,
-not held out) gives 0.936 precision and 0.664 recall there, so quote it only as
-pooled. These figures describe agreement with the lexical label, not adjudicated
-reprints; adjudicate pairs before citing reprint counts.
+Quote the production-mix column for precision; the held-out-half column is
+shown only to make the bias visible. Over all scored pairs (both halves, in
+sample) 0.97 selects 778 pairs at 0.936 precision. The prefilter's low
+precision is by design: it only decides which pairs get the lexical check.
+Both defaults are confirmed, and 0.97 is the lowest grid cutoff meeting the
+precision target on the production mix (0.965 gives 0.849, 0.975 gives 0.972
+at 0.582 recall). These figures describe agreement with the lexical label, not
+adjudicated reprints; adjudicate pairs before citing reprint counts.
 The label is a lexical proxy over top-k neighbours, not an adjudicated reprint. Semantic similarity without
 lexical overlap suggests shared subject matter, not necessarily copying. OCR errors,
 abridgments, translations and boilerplate can respectively hide or create matches.
