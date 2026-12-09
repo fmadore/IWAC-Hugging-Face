@@ -127,6 +127,27 @@ def test_production_mix_restores_the_negatives_the_split_discards():
     assert result["all_candidate_pairs_in_sample"]["precision"] == pytest.approx(overall)
 
 
+def test_cutoff_is_chosen_on_the_production_class_mix():
+    """#65: the calibration half also lacks the straddling negatives; choosing
+    on its raw precision picks a cutoff too low for production."""
+    rows = [{"id_a": f"f{f}a", "id_b": f"f{f}b", "cosine": 0.99, "lexical_jaccard": 0.9}
+            for f in range(60)]
+    for i in range(600):  # a tier of thematic neighbours just under the reprints
+        cosine = 0.99 if i % 30 == 0 else (0.97 if i % 6 == 0 else 0.85)
+        rows.append({"id_a": f"n{i}", "id_b": f"n{(i + 1) % 600}",
+                     "cosine": cosine, "lexical_jaccard": 0.0})
+    pairs = pd.DataFrame(rows)
+    label = pairs["lexical_jaccard"] >= 0.45
+    fit = family_halves(pairs, label, seed=42)["side"] == 0
+    raw = choose(curve(pairs[fit], label[fit]), target_recall=0.98, target_precision=0.5)
+    assert raw["near_duplicate"] <= 0.97  # admits the 0.97 tier
+    assert curve(pairs, label, grid=[0.97]).loc[0, "precision"] < 0.5  # wrongly, in production
+    chosen, held_out, _, split = calibrate(pairs, target_precision=0.5, n_boot=0)
+    assert chosen["near_duplicate"] > 0.97
+    assert held_out[chosen["near_duplicate"]]["production_mix"]["precision"] >= 0.5
+    assert "production mix" in split["choice"]
+
+
 def test_component_bootstrap_requires_enough_components():
     pairs = pd.DataFrame({"id_a": ["1", "3"], "id_b": ["2", "4"], "cosine": [0.99, 0.99],
                           "lexical_jaccard": [0.9, 0.9]})
