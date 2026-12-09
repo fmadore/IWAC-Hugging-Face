@@ -33,6 +33,14 @@ smaller family key if it touches two), else the pair's smaller item id. Two
 non-family pairs sharing an item are therefore resampled independently; that
 dependence is not modelled.
 
+Excluding the straddling pairs drops only negatives (a family never
+straddles), so held-out-half precision is optimistic for the candidate pairs
+production scores. Each chosen cutoff therefore also reports
+``production_mix``: every pair the fit never saw (held-out half plus
+straddling pairs), weighted by the inverse of its class's measured retention
+so the positive/negative mix matches all scored pairs. Quote that figure for
+operating precision; recall is the same either way.
+
 Runs before ``SPLIT_VERSION`` 2 split individual pairs (a family leaked across
 both halves); version 2 split whole components of the neighbour graph, which on
 the real corpus is a single component, so one half was empty. Neither run's
@@ -204,18 +212,22 @@ def choose(table: pd.DataFrame, *, target_recall: float, target_precision: float
             "near_duplicate": float(precise["threshold"].min()) if not precise.empty else None}
 
 
-def _rates(selected: np.ndarray, label: np.ndarray) -> tuple[float, float]:
-    true_positive = float((selected & label).sum())
-    chosen, positives = float(selected.sum()), float(label.sum())
+def _rates(selected: np.ndarray, label: np.ndarray,
+           weights: np.ndarray | None = None) -> tuple[float, float]:
+    w = np.ones(len(selected)) if weights is None else weights
+    true_positive = float(w[selected & label].sum())
+    chosen, positives = float(w[selected].sum()), float(w[label].sum())
     return (true_positive / chosen if chosen else np.nan,
             true_positive / positives if positives else np.nan)
 
 
 def component_bootstrap(pairs: pd.DataFrame, label: pd.Series, components: pd.Series, threshold: float,
                         *, n_boot: int = 1000, seed: int = 42,
-                        min_components: int = MIN_BOOTSTRAP_CLUSTERS) -> dict:
+                        min_components: int = MIN_BOOTSTRAP_CLUSTERS,
+                        weights: pd.Series | None = None) -> dict:
     """Percentile 95 % intervals of precision/recall, resampling whole units
-    (``components`` labels each pair's unit: its family, else the pair)."""
+    (``components`` labels each pair's unit: its family, else the pair).
+    ``weights`` (per pair) gives weighted rates, see :func:`class_weights`."""
     keys, codes = np.unique(components.to_numpy(dtype=str), return_inverse=True)
     result = {"n_units": int(len(keys)), "ci_status": "ok",
               "precision_ci": [None, None], "recall_ci": [None, None],
@@ -228,12 +240,13 @@ def component_bootstrap(pairs: pd.DataFrame, label: pd.Series, components: pd.Se
         return result
     selected = (pairs["cosine"] >= threshold).to_numpy()
     positive = label.to_numpy(dtype=bool)
+    w = None if weights is None else weights.to_numpy(dtype=float)
     members = [np.flatnonzero(codes == i) for i in range(len(keys))]
     rng = np.random.default_rng(seed)
     draws = np.empty((n_boot, 2))
     for b in range(n_boot):
         idx = np.concatenate([members[i] for i in rng.integers(0, len(keys), size=len(keys))])
-        draws[b] = _rates(selected[idx], positive[idx])
+        draws[b] = _rates(selected[idx], positive[idx], None if w is None else w[idx])
     for column, (name, rate) in enumerate((("precision_ci", "precision"), ("recall_ci", "recall"))):
         values = draws[:, column][np.isfinite(draws[:, column])]
         # A replicate with no selected (or no positive) pair has no rate; the
@@ -242,6 +255,31 @@ def component_bootstrap(pairs: pd.DataFrame, label: pd.Series, components: pd.Se
         if len(values):
             result[name] = [float(np.percentile(values, 2.5)), float(np.percentile(values, 97.5))]
     return result
+
+
+def class_weights(label: pd.Series, retained: pd.Series) -> tuple[pd.Series, dict]:
+    """Per-pair weights restoring the production class mix in a retained subset.
+
+    The family split keeps every positive pair (a family never straddles) but
+    drops the cross-half pairs, all negatives, so a held-out sample is richer
+    in positives than the candidate pairs production scores, and its precision
+    is optimistic. Each retained pair is weighted by the inverse of its class's
+    measured retention rate (retained / all pairs of that class). The label is
+    known for every pair and does not depend on the cosine, so the rates are
+    observed, not modelled; the estimate assumes only that, within a class,
+    retention does not depend on the cosine.
+    """
+    rates = {}
+    for name, cls in (("positive", label), ("negative", ~label)):
+        total, kept = int(cls.sum()), int((cls & retained).sum())
+        rates[name] = {"all_pairs": total, "retained": kept,
+                       "retention": kept / total if total else None}
+    weights = pd.Series(0.0, index=label.index)
+    for name, cls in (("positive", label), ("negative", ~label)):
+        rate = rates[name]["retention"]
+        if rate:
+            weights[cls & retained] = 1.0 / rate
+    return weights[retained], rates
 
 
 def calibrate(pairs: pd.DataFrame, *, label_jaccard=0.45, target_recall=0.98, target_precision=0.90,
@@ -256,12 +294,29 @@ def calibrate(pairs: pd.DataFrame, *, label_jaccard=0.45, target_recall=0.98, ta
     chosen = choose(curve(pairs[fit], label[fit]), target_recall=target_recall,
                     target_precision=target_precision)
     held_curve = curve(pairs[held], label[held], grid=[t for t in chosen.values() if t is not None])
+    # Every pair the fit never saw: the held-out half plus the straddling pairs
+    # (each has one item on each side), reweighted to the production class mix.
+    unseen = half != 0
+    weights, retention = class_weights(label, unseen)
+    full_curve = curve(pairs, label, grid=[t for t in chosen.values() if t is not None])
     held_out = {}
-    for row in held_curve.itertuples():
+    for row, full in zip(held_curve.itertuples(), full_curve.itertuples(), strict=True):
+        selected = (pairs.loc[unseen, "cosine"] >= row.threshold).to_numpy()
+        precision, recall = _rates(selected, label[unseen].to_numpy(dtype=bool), weights.to_numpy())
+        mix = component_bootstrap(pairs[unseen], label[unseen], units[unseen], row.threshold,
+                                  n_boot=n_boot, seed=seed, weights=weights)
         held_out[row.threshold] = {
             "selected": row.selected, "precision": row.precision, "recall": row.recall,
             **component_bootstrap(pairs[held], label[held], units[held], row.threshold,
-                                  n_boot=n_boot, seed=seed)}
+                                  n_boot=n_boot, seed=seed),
+            "production_mix": {
+                "pairs": int(unseen.sum()), "selected": int(selected.sum()),
+                "precision": None if np.isnan(precision) else precision,
+                "recall": None if np.isnan(recall) else recall,
+                "precision_ci": mix["precision_ci"], "recall_ci": mix["recall_ci"],
+                "ci_status": mix["ci_status"]},
+            "all_candidate_pairs_in_sample": {
+                "selected": full.selected, "precision": full.precision, "recall": full.recall}}
     families = halves["family"]
     split = {"split_version": SPLIT_VERSION,
              "unit": "lexical family (component of label edges); halves are item-disjoint",
@@ -271,6 +326,7 @@ def calibrate(pairs: pd.DataFrame, *, label_jaccard=0.45, target_recall=0.98, ta
              "calibration_pairs": int(fit.sum()), "held_out_pairs": int(held.sum()),
              "calibration_positives": int(label[fit].sum()), "held_out_positives": int(label[held].sum()),
              "pairs_excluded_straddling": int((half == -1).sum()),
+             "unseen_pair_retention": retention,
              "leakage": "None at item level: a pair whose items fall on different sides is excluded. "
                         "Non-family pairs sharing an item are separate bootstrap units."}
     return chosen, held_out, curve(pairs, label), split
@@ -305,6 +361,13 @@ def main():
         "label": f"word {args.shingle_size}-gram Jaccard >= {args.label_jaccard}",
         "split": split,
         "chosen_on_calibration_half": chosen, "held_out_half": held_out,
+        "which_precision": "held_out_half precision is measured on item-disjoint families and "
+                           "excludes the straddling pairs, all negatives, so it overstates what a "
+                           "cutoff delivers on the candidate pairs production scores. "
+                           "production_mix reweights every pair the fit never saw (held-out half "
+                           "plus straddling pairs) by inverse class retention to the production "
+                           "class mix: quote it for operating precision. "
+                           "all_candidate_pairs_in_sample includes the calibration half.",
         "comparability": "Held-out figures from split_version 1 (per-pair, leaking families) or 2 "
                          "(neighbour-graph components, one of which held every pair) are not "
                          "comparable with these.",

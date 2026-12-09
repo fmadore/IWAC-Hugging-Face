@@ -104,6 +104,29 @@ def test_a_giant_thematic_component_still_splits_into_families():
     assert split["pairs_excluded_straddling"] == int((sides == -1).sum())
 
 
+def test_production_mix_restores_the_negatives_the_split_discards():
+    """#65: straddling pairs are all negatives, so held-out-half precision is
+    optimistic; the reweighted production mix is not."""
+    rows = []
+    for family in range(40):  # reprint pairs, all above the cutoff
+        rows.append({"id_a": f"f{family}a", "id_b": f"f{family}b",
+                     "cosine": 0.99, "lexical_jaccard": 0.9})
+    for i in range(400):  # high-cosine thematic neighbours, no lexical overlap
+        rows.append({"id_a": f"n{i}", "id_b": f"n{(i + 1) % 400}",
+                     "cosine": 0.99 if i % 4 == 0 else 0.85, "lexical_jaccard": 0.0})
+    pairs = pd.DataFrame(rows)
+    chosen, held_out, table, split = calibrate(pairs, target_precision=0.25, n_boot=50)
+    result = held_out[chosen["near_duplicate"]]
+    overall = table.set_index("threshold").loc[chosen["near_duplicate"], "precision"]
+    mix = result["production_mix"]
+    assert split["pairs_excluded_straddling"] > 0
+    assert split["unseen_pair_retention"]["positive"]["retention"] == pytest.approx(0.5, abs=0.05)
+    assert result["precision"] > overall  # the bias the issue describes
+    assert mix["precision"] == pytest.approx(overall, abs=0.05)
+    assert mix["recall"] == pytest.approx(result["recall"])
+    assert result["all_candidate_pairs_in_sample"]["precision"] == pytest.approx(overall)
+
+
 def test_component_bootstrap_requires_enough_components():
     pairs = pd.DataFrame({"id_a": ["1", "3"], "id_b": ["2", "4"], "cosine": [0.99, 0.99],
                           "lexical_jaccard": [0.9, 0.9]})
