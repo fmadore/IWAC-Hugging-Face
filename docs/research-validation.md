@@ -225,7 +225,7 @@ Both the choice and that figure came from halves stripped of the straddling
 negatives. On the production mix, 0.965 delivers 0.849 (0.815–0.879), below
 the 0.90 target; over all pairs it is 0.855, the 85.5 % reported in #65.
 
-Re-run on 2026-12-09 on the same revision and split (code `f313f7b`), choosing
+Re-run on 2026-12-09 on the same revision and split (code `587a65b`), choosing
 on the calibration half weighted to the production mix, the command chose
 **0.91** for the prefilter and **0.97** for the near-duplicate cutoff, the two
 defaults in use. With 95% bootstrap intervals over 7,010 units:
