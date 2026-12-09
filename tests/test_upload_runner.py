@@ -123,6 +123,31 @@ class TestDryRun:
         assert seen["repo"] == "scratch/x"
         assert "o:id" in seen["cols"]
 
+    def test_post_map_input_revision_pins_the_merge(self, stub_omeka, stub_hub, monkeypatch):
+        """#64: a write landing after the hook read its inputs must not
+        become the baseline (and so the push parent) of the merge."""
+        stub_omeka({36: [{"o:id": 1, "title": "a"}]})
+        stub_hub(pd.DataFrame())
+        monkeypatch.setattr(hub_merge, "get_repo_revision", lambda *a, **k: "rev-later")
+        loads = []
+
+        def load(*a, **k):
+            loads.append(k.get("revision"))
+            return _FakeDS(pd.DataFrame({"o:id": ["1"], "title": ["a"]}))
+
+        monkeypatch.setattr(hub_merge, "load_dataset", load)
+        pushes = []
+        monkeypatch.setattr(ur, "push_dataset_verified",
+                            lambda *a, **k: pushes.append(k["expected_revision"]))
+
+        async def post_map(df, api, repo, token):
+            df.attrs[ur.HUB_INPUT_REVISION_ATTR] = "rev-inputs"
+            return df
+
+        assert _run(_spec(post_map=post_map), ["--no-cache"]) == 0
+        assert loads == ["rev-inputs"]
+        assert pushes == ["rev-inputs"]
+
     def test_multi_class_fetch_concatenates(self, stub_omeka, stub_hub):
         stub_omeka({35: [{"o:id": 1, "title": "a"}], 43: [{"o:id": 2, "title": "b"}]})
         stub_hub(pd.DataFrame())

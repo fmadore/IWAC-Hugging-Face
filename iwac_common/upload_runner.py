@@ -85,6 +85,9 @@ from .schema import (
 
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
+# ``DataFrame.attrs`` key a post_map hook sets to the Hub revision it read.
+HUB_INPUT_REVISION_ATTR = "hub_input_revision"
+
 
 class MappingGuardError(RuntimeError):
     """One or more Omeka items could not be mapped safely."""
@@ -111,6 +114,9 @@ class UploadSpec:
     post_map: Optional[
         Callable[[pd.DataFrame, OmekaApiClient, str, Optional[str]], Awaitable[pd.DataFrame]]
     ] = None
+    # A post_map hook that read sibling subsets sets
+    # ``df.attrs[HUB_INPUT_REVISION_ATTR]`` to that revision; the merge and
+    # the push are then pinned to it.
     # Sync hook after merge (column reordering, dtype fix-ups).
     post_merge: Optional[Callable[[pd.DataFrame], pd.DataFrame]] = None
     # Expose --stale-rows (only meaningful for outer merges).
@@ -431,6 +437,7 @@ def _merge_with_hub(
     token: str,
     mapping_errors: Sequence[tuple[str, str]],
     console: Console,
+    pinned_revision: Optional[str] = None,
 ) -> _MergeResult:
     """Merge with the Hub (preserves computed columns; safety rails raise
     instead of silently shrinking or fanning out), replay the durable stale
@@ -456,6 +463,7 @@ def _merge_with_hub(
             media_stats.failed_fields_by_item if args.allow_media_failures else None
         ),
         revision_out=revision,
+        pinned_revision=pinned_revision,
         derived_from=DERIVED_FROM.get(spec.config_name),
         invalidate_derived=args.invalidate_derived,
         stale_out=stale,
@@ -588,10 +596,15 @@ async def _run(spec: UploadSpec, args: argparse.Namespace, console: Console, log
             )
 
         new_df = with_canonical_ids(pd.DataFrame(records), label="mapped Omeka data")
+        pinned_revision = None
         if spec.post_map is not None:
             new_df = await spec.post_map(new_df, api, args.repo, token)
+            pinned_revision = new_df.attrs.get(HUB_INPUT_REVISION_ATTR)
 
-        merged = _merge_with_hub(spec, new_df, args, token, mapping_errors, console)
+        merged = _merge_with_hub(
+            spec, new_df, args, token, mapping_errors, console,
+            pinned_revision=pinned_revision,
+        )
 
         console.print("\n[bold cyan]Step 3:[/bold cyan] Preparing and pushing to Hub...")
         if merged.frame.empty:
