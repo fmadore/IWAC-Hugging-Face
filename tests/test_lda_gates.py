@@ -103,3 +103,15 @@ def test_lambda_relevance_comes_from_cli_then_preset_then_default(monkeypatch):
     assert settings("--lambda-relevance", "0.8") == 0.8
     monkeypatch.setitem(CONFIG_PRESETS, "articles", {**CONFIG_PRESETS["articles"], "lambda_relevance": 0.7})
     assert settings() == 0.7
+
+
+def test_french_function_words_are_stopwords_for_the_english_model_only():
+    from iwac_pipeline.processing.lda_topic_modeling.constants import (
+        LANGUAGE_PRE_PHRASE_ADDITIONS, modeling_stopwords,
+    )
+
+    english, french = modeling_stopwords("Anglais"), modeling_stopwords("Français")
+    assert {"de", "d'un", "d'une", "la"} <= english
+    assert not {"d'un", "d'une"} & french
+    # The added list holds no word that is also English.
+    assert not {"son", "possible", "certain", "different", "comment"} & LANGUAGE_PRE_PHRASE_ADDITIONS["Anglais"]

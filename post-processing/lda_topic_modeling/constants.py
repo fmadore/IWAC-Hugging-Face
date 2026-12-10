@@ -489,10 +489,29 @@ LANGUAGE_PRE_PHRASE_EXEMPTIONS: dict[str, frozenset[str]] = {
     "Français": frozenset({"an"}),
 }
 
+# Words stripped before phrase detection for one model language only. English
+# scholarly references quote French sources and cite French titles, and their
+# lemma_nostop keeps French function words (English stopwords do not cover
+# them): "de" 11,594 times in 218 of 258 English documents, and the rarer
+# "d'un"/"d'une" reached the label of an English topic (issue #63, measured
+# 2026-12-10). Only unambiguous French function words: no entry is also an
+# English word ("son", "possible", "certain", "comment" stay). French
+# lemma_nostop already excludes them, so French models are unaffected.
+LANGUAGE_PRE_PHRASE_ADDITIONS: dict[str, frozenset[str]] = {
+    "Anglais": frozenset({
+        "de", "du", "des", "le", "la", "les", "un", "une", "et", "ou", "au", "aux", "à",
+        "en", "dans", "sur", "pour", "par", "avec", "est", "sont", "été", "être", "avoir",
+        "il", "elle", "ils", "elles", "se", "ne", "pas", "qui", "que", "qu", "dont", "ce",
+        "cette", "ces", "leur", "leurs", "nous", "vous", "entre", "comme", "mais", "aussi",
+        "d'un", "d'une", "l'un", "l'une", "c'est", "n'est", "qu'il", "qu'elle",
+    }),
+}
+
 
 def modeling_stopwords(language: str | None) -> set[str]:
     """The pre-phrase stopword set for one model language."""
     shared = set(DOMAIN_STOPWORDS) | LDA_GEO_STOPWORDS | LDA_GENERIC_STOPWORDS
+    shared |= LANGUAGE_PRE_PHRASE_ADDITIONS.get(language or "", frozenset())
     return shared - LANGUAGE_PRE_PHRASE_EXEMPTIONS.get(language or "", frozenset())
 
 # ── Custom collocations ────────────────────────────────────────────
