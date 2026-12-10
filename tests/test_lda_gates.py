@@ -86,3 +86,20 @@ def test_edition_duplicates_drop_a_volume_beside_its_chapters_and_a_second_editi
                                  [volume, ch1, ch2, edition_a, edition_b, other], n=5, min_containment=0.5)
     # "ot" shares a passage with both editions but under half its text: kept.
     assert dropped == {"eb": ["ea"], "vol": ["c1", "c2"]}
+
+
+def test_lambda_relevance_comes_from_cli_then_preset_then_default(monkeypatch):
+    import logging
+
+    from iwac_pipeline.processing.lda_topic_modeling import lda_topic_modeling as cli
+    from iwac_pipeline.processing.lda_topic_modeling.constants import CONFIG_PRESETS, DEFAULT_LAMBDA_RELEVANCE
+
+    def settings(*argv):
+        monkeypatch.setattr("sys.argv", ["lda", "--config", "articles", "--mode", "fit", *argv])
+        args = cli.build_arg_parser().parse_args()
+        return cli.resolve_settings(args, "articles", "fit", logging.getLogger("t")).lambda_relevance
+
+    assert settings() == DEFAULT_LAMBDA_RELEVANCE
+    assert settings("--lambda-relevance", "0.8") == 0.8
+    monkeypatch.setitem(CONFIG_PRESETS, "articles", {**CONFIG_PRESETS["articles"], "lambda_relevance": 0.7})
+    assert settings() == 0.7

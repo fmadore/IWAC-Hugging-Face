@@ -279,6 +279,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Sweep: fraction of independent document groups held out to report per-k held-out "
              "log-perplexity bound (not document-completion; report-only). 0 = off",
     )
+    p.add_argument("--lambda-relevance", type=float, default=None,
+                   help="Label relevance weight λ (fit only; default: the preset's, else "
+                        f"{DEFAULT_LAMBDA_RELEVANCE}). 1.0 = pure top probability.")
     p.add_argument("--holdout-group-column", default="o:id",
                    help="Source-document unit: kept together during evaluation (exact duplicates also "
                         "stay together) and counted once for dictionary and compound document frequency")
@@ -567,7 +570,9 @@ def resolve_settings(args, config_name: str, mode: str, logger) -> RunSettings:
         range_end=args.topic_range_end if args.topic_range_end is not None else (p_range[1] if p_range else DEFAULT_TOPIC_RANGE_END),
         range_step=args.topic_range_step if args.topic_range_step is not None else (p_range[2] if p_range else DEFAULT_TOPIC_RANGE_STEP),
         # LDAvis-style relevance weight for labels (None = pure probability).
-        lambda_relevance=None if args.no_relevance_labels else DEFAULT_LAMBDA_RELEVANCE,
+        lambda_relevance=None if args.no_relevance_labels else (
+            args.lambda_relevance if args.lambda_relevance is not None
+            else preset.get("lambda_relevance", DEFAULT_LAMBDA_RELEVANCE)),
         min_predict_tokens=args.min_predict_tokens if args.min_predict_tokens is not None else args.min_train_tokens,
         exclusions=topic_model_exclusions(config_name),
     )
@@ -591,6 +596,8 @@ def _apply_frozen_settings(settings: RunSettings, args) -> None:
         raise ValueError("--chunk-words does not match the trained model")
     if args.max_chunks_per_doc is not None:
         raise ValueError("--max-chunks-per-doc is a training setting; predict uses the model's own")
+    if args.lambda_relevance is not None:
+        raise ValueError("--lambda-relevance is a fit setting; predict uses the bundle's frozen labels")
     if args.no_relevance_labels and saved_params.get("lda", {}).get("label_lambda_relevance") is not None:
         raise ValueError("Predict mode uses frozen labels; refit to change label settings")
     settings.model_dir = model_dir

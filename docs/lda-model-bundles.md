@@ -119,6 +119,37 @@ stability, alternative preprocessing, representative documents and borderline
 assignments before interpreting a topic historically. These checks do not
 replace expert validation or an account of archive selection.
 
+## Input gates (preprocessing version 3)
+
+Four gates keep artefacts out of the topics. Two transform text and are part of
+the frozen preprocessing, so prediction and `iwac-analyze topics` apply exactly
+what the fit applied; two select rows and are recorded in
+`training_parameters.json`. Each is switched on per subset in `CONFIG_PRESETS`.
+Code: `post-processing/lda_topic_modeling/gates.py`.
+
+| Gate | Subset | Kind | What it does |
+|---|---|---|---|
+| `boilerplate` | publications | text, frozen | Token 6-grams of `lemma_nostop` present in at least half the issues of one title (titles with 10+ issues) are detected on the training texts and removed subset-wide before tokenization: mastheads, impressums, rubric headers, fixed epigraphs (#62). The frozen list is in the bundle's preprocessing, by title. |
+| `passage_gate` | publications | text, frozen | 500-token passages whose share of tokens outside a reference vocabulary exceeds `max_oov_share` (0.30) are dropped: damaged OCR and tabular name lists (#62). The vocabulary (lemma types of 5+ French press articles), its source revision and the threshold are frozen. A short tail is judged with the passage before it. French press vocabulary only: not configured for other languages or subsets. |
+| `language_guard` | references | rows, per run | A row whose `lemma_text` function words read as another language than its catalogued `language` is neither trained on nor assigned a topic; it keeps `lda_model_name` like an excluded row and is logged so the language can be corrected in Omeka (#63). Recorded as `language_guard_exclusions`. |
+| `edition_dedup` | references | rows, training only | A document whose distinct 5-grams are at least half covered verbatim by documents already kept (shortest first) is left out of training: the second edition of a study, an edited volume whose chapters are present. Prediction still assigns it. Recorded as `edition_duplicates` (`{dropped: [covering ids]}`) (#63). |
+
+The training parameters also record `text_gate_training_stats` (boilerplate
+tokens removed, passages seen and dropped, documents emptied). A gate changes
+training input, so it takes effect only on `--mode fit`.
+
+The passage score is a collection-internal diagnostic, not a validated OCR
+quality score: it also flags tables of personal names, and it is keyed to French
+press vocabulary. Calibration (2026-12-10, private revision `9ca97b26`): press
+passages have a median out-of-vocabulary share of 0.015 and a 99.9th percentile
+of 0.266 (in-sample); 0.30 drops 3.9 % of French periodical passages, 88 % of
+them in *Islam Info*.
+
+## Label relevance
+
+`--lambda-relevance` (fit only) or a preset's `lambda_relevance` sets λ for the
+labels; the default is 0.6. The value is frozen in the bundle with its labels.
+
 ## Prediction exports and prevalence
 
 Each prediction pass writes a separate directory under
