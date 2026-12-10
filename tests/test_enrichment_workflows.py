@@ -177,6 +177,34 @@ def test_multilingual_byte_chunks_are_bounded_and_unicode_is_not_split():
         text.chunk_text('😀', chunk_size=1, overlap=0)
 
 
+def test_accented_windows_use_the_full_byte_budget_and_cut_on_word_boundaries():
+    # Issue #40: halving cut accented windows to ~half; chunks began mid-word.
+    words = 'mosquée imam prière Ramadan éducation islamique'.split()
+    original = ' '.join(words[i % len(words)] for i in range(2500))
+    chunks = text.chunk_text(original)
+    assert all(len(c.encode()) <= text.CHUNK_SIZE for c in chunks)
+    assert all(len(c.encode()) > text.CHUNK_SIZE * 0.9 for c in chunks[:-1])
+    assert all(c[0] != ' ' and c.split()[0] in words for c in chunks)
+    assert all(c.split()[-1] in words for c in chunks)
+    assert original.startswith(chunks[0]) and original.endswith(chunks[-1])
+    # Consecutive chunks touch or overlap: no text lost.
+    pos = 0
+    for chunk in chunks:
+        found = original.find(chunk, max(0, pos - text.CHUNK_OVERLAP - 1))
+        assert 0 <= found <= pos
+        pos = found + len(chunk)
+    assert pos == len(original)
+
+
+def test_newline_structured_text_is_cut_on_newlines():
+    lines = '\n'.join(f'Sommaire {i}: éditorial' for i in range(800))
+    chunks = text.chunk_text(lines)
+    assert len(chunks) > 1
+    for c in chunks:
+        assert c.split()[0] in {'Sommaire', 'éditorial'} or c.split()[0].endswith(':')
+        assert c.split()[-1] in {'Sommaire', 'éditorial'} or c.split()[-1].endswith(':')
+
+
 def test_unicode_words_preserve_combining_marks_and_normalize_equivalent_accents():
     assert tokenize_words('mosque\u0301e') == tokenize_words('mosquée')
     assert tokenize_words('جَامِعٌ', language='Arabe') == ['جَامِعٌ']

@@ -9,14 +9,14 @@ JSON-serializable value — ``lemmatize_update_hf.py`` caches string pairs
 through them, the embedding scripts cache float vectors (as lists on disk;
 callers convert to ``float32`` arrays on restore).
 
-Note on stored embeddings: single-chunk text vectors and image vectors are
-unit-norm (the encoder L2-normalizes, ``_gemma_encoder``). A multi-chunk
-document is the length-weighted mean of its unit chunk vectors and is NOT
-re-normalized, so its norm is below 1 (two orthogonal chunks pool to 0.707).
-Consumers computing cosine similarity must normalize at read time
-(``related_articles.py`` does); an inner product would penalise long
-documents. Whether to normalize pooled vectors is left to the next full
-re-embed, since it changes every multi-chunk vector (issue #40).
+Note on stored embeddings: every stored vector is unit-norm. The encoder
+L2-normalizes each chunk and image vector (``_gemma_encoder``), and since
+``FORMAT_VERSION`` 3 of ``semantic_embedding.py`` a multi-chunk document is
+the length-weighted mean of its chunk vectors re-normalized to unit length
+(issue #40). ``average_embeddings`` itself stays a plain weighted mean;
+normalization happens where rows are pooled. Vectors written before format 3
+had pooled norms below 1, so consumers should still normalize at read time
+when they may meet older revisions (``related_articles.py`` does).
 """
 
 from __future__ import annotations

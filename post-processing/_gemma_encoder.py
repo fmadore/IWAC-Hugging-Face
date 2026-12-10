@@ -9,8 +9,8 @@ cosine 1.000000, identical token ids on 403 corpus chunks).
 
 Text and images land in one 768-dim space, so ``embedding_image`` stays
 comparable with ``embedding_OCR`` / ``embedding_tableOfContents``. Every vector
-returned here is L2-normalized; pooled multi-chunk documents are not
-(``_embedding_utils.average_embeddings``).
+returned here is L2-normalized, and ``semantic_embedding.pool_rows``
+re-normalizes pooled multi-chunk documents, so stored vectors are unit-norm.
 
 The model card forbids float16 (activations overflow it), so only the fp32
 graph is used for corpus vectors. Query-side consumers may use the q8 export,
