@@ -46,6 +46,7 @@ from iwac_common.field_mappers import (
     get_value,
     is_content_public,
     parse_pub_date,
+    item_language_code,
     split_by_language,
 )
 from iwac_common.text_utils import count_words
@@ -171,12 +172,17 @@ async def map_reference(item: Dict[str, Any], api: OmekaApiClient) -> Dict[str, 
     pub_date = get_value(item, "dcterms:date")
     pub_year, pub_date_precision = parse_pub_date(pub_date)
 
-    # A reference often carries its abstract twice, in French and in English,
-    # as two literals of one property; get_value() pipe-joined them. The
-    # English-tagged one now has its own column; untagged values stay in
-    # ``abstract`` (their language is unknown), and an English-only abstract
-    # appears in both, so ``abstract`` never loses one.
-    abstract, abstract_en = split_by_language(item, "dcterms:abstract", "en")
+    # A reference often carries its abstract in several languages, as
+    # language-tagged literals of one property. ``abstract`` is the one in the
+    # item's own language (its first dcterms:language): an English article
+    # with French and English abstracts gets the English one. Without such a
+    # tag, every non-English literal is pipe-joined there as before (untagged
+    # values: their language is unknown), and an English-only abstract
+    # appears in both columns, so ``abstract`` never loses one.
+    # ``abstract_en`` is always the English-tagged literal.
+    abstract, abstract_en = split_by_language(
+        item, "dcterms:abstract", "en", primary=item_language_code(item)
+    )
 
     # Full text (bibo:content) — kept as the OCR column. This is private on
     # the Omeka side for most references: publish_public.py masks it per row

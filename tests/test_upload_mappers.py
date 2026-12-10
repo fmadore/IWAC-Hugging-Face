@@ -16,6 +16,7 @@ from iwac_common.field_mappers import (
     get_resource_ids,
     parse_coordinates,
     parse_pub_date,
+    item_language_code,
     split_by_language,
 )
 from iwac_common.repos import load_public_columns
@@ -236,6 +237,36 @@ class TestHelpers:
             for text, lang in values
         ]}
         assert split_by_language(item, "f", "en") == expected
+
+    @pytest.mark.parametrize(
+        "values, primary, expected",
+        [
+            # An English item takes its English abstract, not the French one.
+            ([("Résumé", "fr"), ("Summary", "en")], "en", ("Summary", "Summary")),
+            ([("Résumé", "fr"), ("Summary", "en")], "fr", ("Résumé", "Summary")),
+            ([("Povzetek", "sl"), ("Summary", "en")], "sl", ("Povzetek", "Summary")),
+            ([("Zusammenfassung", "de"), ("Summary", "en"), ("Résumé", "fr")], "de",
+             ("Zusammenfassung", "Summary")),
+            # No abstract in the item's language: the untagged rule applies.
+            ([("Un", None), ("Summary", "en")], "fr", ("Un", "Summary")),
+            ([("Résumé", "fr"), ("Summary", "en")], "", ("Résumé", "Summary")),
+        ],
+    )
+    def test_split_by_language_prefers_the_item_language(self, values, primary, expected):
+        item = {"f": [
+            {"@value": text, **({"@language": lang} if lang else {})}
+            for text, lang in values
+        ]}
+        assert split_by_language(item, "f", "en", primary=primary) == expected
+
+    @pytest.mark.parametrize(
+        "labels, expected",
+        [(["Anglais"], "en"), (["Anglais", "Français"], "en"),
+         (["Inconnue", "Allemand"], "de"), ([], "")],
+    )
+    def test_item_language_code(self, labels, expected):
+        item = {"dcterms:language": [{"display_title": label} for label in labels]}
+        assert item_language_code(item) == expected
 
     @pytest.mark.parametrize(
         "raw, expected",

@@ -377,8 +377,27 @@ def get_resource_ids(item: Dict[str, Any], field: str) -> str:
     return "|".join(dict.fromkeys(ids))
 
 
+# ISO 639-1 codes of the ``dcterms:language`` authority labels, as Omeka's
+# ``@language`` tags write them. A label missing here simply finds no
+# matching tag, and the abstract falls back to the untagged rule below.
+LANGUAGE_CODES: Dict[str, str] = {
+    "Français": "fr", "Anglais": "en", "Allemand": "de", "Italien": "it",
+    "Espagnol": "es", "Portugais": "pt", "Slovène": "sl", "Arabe": "ar",
+    "Néerlandais": "nl",
+}
+
+
+def item_language_code(item: Dict[str, Any]) -> str:
+    """ISO 639-1 code of an item's first ``dcterms:language`` with a known code."""
+    for label in get_value(item, "dcterms:language").split("|"):
+        code = LANGUAGE_CODES.get(label.strip())
+        if code:
+            return code
+    return ""
+
+
 def split_by_language(
-    item: Dict[str, Any], field: str, language: str = "en"
+    item: Dict[str, Any], field: str, language: str = "en", *, primary: str = ""
 ) -> Tuple[str, str]:
     """``(primary, <language>)`` literals of a property that may be bilingual.
 
@@ -387,11 +406,12 @@ def split_by_language(
     translation, which :func:`get_value` pipe-joined into one string):
 
     - the second element is the first value tagged ``language``;
-    - the first element is every *other* value, pipe-joined exactly as before
-      (untagged values stay there: their language is unknown, and splitting
-      them would be a guess), or — when ``language`` is the only language
-      present — that same value, so the primary column never loses an
-      abstract that happens to be English-only.
+    - the first element is the first value tagged ``primary`` (the item's own
+      language) when one exists; otherwise every value not tagged
+      ``language``, pipe-joined exactly as before (untagged values stay there:
+      their language is unknown, and splitting them would be a guess), or —
+      when ``language`` is the only language present — that same value, so
+      the primary column never loses an abstract that happens to be English-only.
     """
     literals = [
         (str(v["@value"]), str(v.get("@language") or "").lower())
@@ -406,8 +426,11 @@ def split_by_language(
             "Item %s has %d '%s' values for %s; keeping the first",
             item.get("o:id"), len(tagged), language, field,
         )
-    primary = "|".join(others) if others else secondary
-    return primary, secondary
+    own = [text for text, lang in literals if primary and lang == primary.lower()]
+    if own:
+        return own[0], secondary
+    primary_text = "|".join(others) if others else secondary
+    return primary_text, secondary
 
 
 def countries_from_item_sets(
@@ -546,6 +569,8 @@ __all__ = [
     "get_display_titles",
     "get_literal_values",
     "get_resource_ids",
+    "item_language_code",
+    "LANGUAGE_CODES",
     "split_by_language",
     "countries_from_item_sets",
     "parse_pub_date",
