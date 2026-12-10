@@ -11,7 +11,7 @@ import logging
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple
 
 import numpy as np
 from gensim.corpora import Dictionary
@@ -94,6 +94,7 @@ def tokenize_documents(
     fragment_stopwords: set[str] | None = None,
     phrase_min_docs: int = 1,
     groups: List[Any] | None = None,
+    text_gate: Callable[[str], str] | None = None,
 ) -> Tuple[List[List[str]], Tuple[Phraser, Phraser] | None]:
     """Tokenize documents for LDA.
 
@@ -119,6 +120,9 @@ def tokenize_documents(
     default: each doc its own source). gensim's ``min_count`` counts
     occurrences, so without this a single long document repeating a running
     header mints a compound on its own. See :func:`prune_rare_phrases`.
+
+    *text_gate* (a frozen :class:`gates.TextGate`) filters each raw text first:
+    boilerplate removal and the passage damage gate (issue #62).
     """
     if stopwords is None:
         stopwords = set()
@@ -131,6 +135,8 @@ def tokenize_documents(
         if not doc or not str(doc).strip():
             tokenized.append([])
             continue
+        if text_gate is not None:
+            doc = text_gate(str(doc))
         tokenized.append(simple_tokenize(doc, stopwords, min_token_length))
 
     phraser = None
@@ -781,6 +787,7 @@ def tokenize_for_prediction(
     min_token_length: int = 2,
     custom_collocations: List[Tuple[str, ...]] | None = None,
     fragment_stopwords: set[str] | None = None,
+    text_gate: Callable[[str], str] | None = None,
 ) -> List[str]:
     """Reproduce training-time tokenization for a single document.
 
@@ -790,6 +797,8 @@ def tokenize_for_prediction(
     go through here — training and prediction drifting apart silently
     mis-assigns topics.
     """
+    if text_gate is not None and text:
+        text = text_gate(str(text))
     tokens = simple_tokenize(text, stopwords or set(), min_token_length)
     tokens = apply_phraser(tokens, phraser)
     collocations = custom_collocations if custom_collocations is not None else CUSTOM_COLLOCATIONS
@@ -825,6 +834,7 @@ def predict_batch(
     evidence_col: str | None = None,
     chunk_weighting: str = "all_tokens",
     excluded_ids: set[str] | frozenset[str] | None = None,
+    text_gate: Callable[[str], str] | None = None,
 ) -> Dict[str, List[Any]]:
     """Predict topics for a HuggingFace dataset batch (batched map function).
 
@@ -900,6 +910,7 @@ def predict_batch(
         tokens = tokenize_for_prediction(
             text, sw, phraser, min_token_length,
             custom_collocations=custom_collocations, fragment_stopwords=fragment_stopwords,
+            text_gate=text_gate,
         )
         tid, prob, label, topk_str, theta = predict_document(
             model, dictionary, tokens, topk=topk, chunk_words=chunk_words,

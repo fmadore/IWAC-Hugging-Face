@@ -661,6 +661,28 @@ CONFIG_PRESETS: dict[str, dict] = {
         "language": "Français",
         "num_topics": 20,
         "topic_range": (15, 40, 5),
+        # Issue #62. Mastheads, impressums, rubric headers and fixed
+        # epigraphs recur verbatim in most issues of a title and made topics
+        # of their own (topic 15 of bundle lda-sha256:bd68e625... was the
+        # Islam Hebdo masthead). Token 6-grams of lemma_nostop present in at
+        # least half the issues of one title (titles with 10+ issues) are
+        # detected on the training texts, frozen into the bundle and removed
+        # subset-wide before tokenization. Reviewed 2026-12-10: every
+        # candidate was masthead, staff box, address/price/legal-deposit
+        # line, rubric header or epigraph, none issue content.
+        "boilerplate": {"n": 6, "min_share": 0.5, "min_issues": 10, "title_column": "newspaper"},
+        # Issue #62. Damaged OCR (Islam Info 2006-2013 above all) and tabular
+        # name lists formed artefact topics. A 500-token passage of
+        # lemma_nostop whose share of tokens absent from the press vocabulary
+        # (lemma types of 5+ French articles) exceeds 0.30 is dropped before
+        # training and prediction. Measured 2026-12-10 at private revision
+        # 9ca97b26: 0.30 is above the 99.9th percentile of press passages
+        # (0.266; 0.08% of press passages exceed it, in-sample) and drops
+        # 3.9% of French periodical passages, 88% of them in Islam Info.
+        # French only: the score is keyed to French press vocabulary.
+        "passage_gate": {"passage_words": 500, "max_oov_share": 0.30,
+                         "vocabulary_subset": "articles", "vocabulary_language": "Français",
+                         "vocabulary_min_docs": 5},
     },
     "references": {
         # Scholarly texts, one model per language.
@@ -686,6 +708,20 @@ CONFIG_PRESETS: dict[str, dict] = {
         # C_v 0.478 -> 0.520, stability 0.359 -> 0.320 (the uncapped figure
         # is inflated by book topics, which every seed recovers).
         "max_chunks_per_doc": 16,
+        # Issue #63. A row whose text disagrees with its catalogued language
+        # (function-word counts on lemma_text) is neither trained on nor
+        # assigned a topic: one French text catalogued English put "d'un" in
+        # an English label. Reported, not routed.
+        "language_guard": True,
+        # Issue #63. Editions of one work (an article and its chapter
+        # version; an edited volume beside its chapters) would each count as
+        # an independent document, and with ~140 English documents one
+        # duplicated text can make a topic. A document is left out of
+        # training when documents already kept cover half its distinct
+        # 5-grams verbatim (prediction still assigns it). Measured
+        # 2026-12-10: linked pairs sit at 0.54-1.00 containment, distinct
+        # works by one author at 0.47 and below.
+        "edition_dedup": {"n": 5, "min_containment": 0.5},
         "language": "Français",
         "num_topics": 16,
         "topic_range": (12, 32, 4),

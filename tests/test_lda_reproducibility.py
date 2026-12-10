@@ -94,10 +94,14 @@ def fitted_model(tmp_path, monkeypatch):
         "o:id": [str(i) for i in range(len(docs))], "lemma_nostop": docs,
         "language": ["Français"] * len(docs), "pub_date": ["2000-01-01"] * len(docs),
         "country": ["Bénin"] * len(docs), "newspaper_ids": ["one", "two"] * 3,
+        "newspaper": ["One", "Two"] * 3,
     })
     ds._iwac_source_revision = "test-source-revision"
     state = {"dataset": ds}
     monkeypatch.setattr(cli, "ensure_hf_token", lambda **kwargs: "test-token")
+    # The periodical passage gate reads the press vocabulary from the articles subset.
+    monkeypatch.setattr(cli, "load_hub_columns", lambda *a, **k: pd.DataFrame(
+        {"language": ["Français"] * len(docs), "lemma_nostop": docs}))
     monkeypatch.setattr(cli, "load_hub_dataset", lambda *args, **kwargs: state["dataset"])
 
     def push(dataset, **kwargs):
