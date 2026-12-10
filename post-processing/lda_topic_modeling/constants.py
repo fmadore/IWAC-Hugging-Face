@@ -691,13 +691,16 @@ CONFIG_PRESETS: dict[str, dict] = {
         # Issue #62. Damaged OCR (Islam Info 2006-2013 above all) and tabular
         # name lists formed artefact topics. A 500-token passage of
         # lemma_nostop whose share of tokens absent from the press vocabulary
-        # (lemma types of 5+ French articles) exceeds 0.30 is dropped before
-        # training and prediction. Measured 2026-12-10 at private revision
-        # 9ca97b26: 0.30 is above the 99.9th percentile of press passages
-        # (0.266; 0.08% of press passages exceed it, in-sample) and drops
-        # 3.9% of French periodical passages, 88% of them in Islam Info.
+        # (lemma types of 5+ French articles) exceeds 0.20 is dropped before
+        # training and prediction. Measured 2026-12-10 (private revision
+        # 9ca97b26): press passages have a 99th percentile of 0.108 (0.19%
+        # exceed 0.20, in-sample). 0.30 was tried first and left a damaged-OCR
+        # topic ("dos - fa - cl - dune - fai - pnere", 68 Islam Info issues,
+        # median passage share 0.252, 70% of passages above 0.20) while every
+        # thematic topic sat at a median of 0.04-0.09. At 0.20 the gate drops
+        # 8.6% of French periodical passages after boilerplate removal.
         # French only: the score is keyed to French press vocabulary.
-        "passage_gate": {"passage_words": 500, "max_oov_share": 0.30,
+        "passage_gate": {"passage_words": 500, "max_oov_share": 0.20,
                          "vocabulary_subset": "articles", "vocabulary_language": "Français",
                          "vocabulary_min_docs": 5},
     },

@@ -130,7 +130,7 @@ Code: `post-processing/lda_topic_modeling/gates.py`.
 | Gate | Subset | Kind | What it does |
 |---|---|---|---|
 | `boilerplate` | publications | text, frozen | Token 6-grams of `lemma_nostop` present in at least 30 % of the issues of one title (titles with 10+ issues) are detected on the training texts and removed subset-wide before tokenization: mastheads, impressums, rubric headers, fixed epigraphs (#62). The frozen list is in the bundle's preprocessing, by title. |
-| `passage_gate` | publications | text, frozen | 500-token passages whose share of tokens outside a reference vocabulary exceeds `max_oov_share` (0.30) are dropped: damaged OCR and tabular name lists (#62). The vocabulary (lemma types of 5+ French press articles), its source revision and the threshold are frozen. A short tail is judged with the passage before it. French press vocabulary only: not configured for other languages or subsets. |
+| `passage_gate` | publications | text, frozen | 500-token passages whose share of tokens outside a reference vocabulary exceeds `max_oov_share` (0.20) are dropped: damaged OCR and tabular name lists (#62). The vocabulary (lemma types of 5+ French press articles), its source revision and the threshold are frozen. A short tail is judged with the passage before it. French press vocabulary only: not configured for other languages or subsets. |
 | `language_guard` | references | rows, per run | A row whose `lemma_text` function words read as another language than its catalogued `language` is neither trained on nor assigned a topic; it keeps `lda_model_name` like an excluded row and is logged so the language can be corrected in Omeka (#63). Recorded as `language_guard_exclusions`. |
 | `edition_dedup` | references | rows, training only | A document whose distinct 5-grams are at least half covered verbatim by documents already kept (shortest first) is left out of training: the second edition of a study, an edited volume whose chapters are present. Prediction still assigns it. Recorded as `edition_duplicates` (`{dropped: [covering ids]}`) (#63). |
 
@@ -141,9 +141,11 @@ training input, so it takes effect only on `--mode fit`.
 The passage score is a collection-internal diagnostic, not a validated OCR
 quality score: it also flags tables of personal names, and it is keyed to French
 press vocabulary. Calibration (2026-12-10, private revision `9ca97b26`): press
-passages have a median out-of-vocabulary share of 0.015 and a 99.9th percentile
-of 0.266 (in-sample); 0.30 drops 3.9 % of French periodical passages, 88 % of
-them in *Islam Info*.
+passages have a median out-of-vocabulary share of 0.015 and a 99th percentile
+of 0.108 (in-sample). A first fit at 0.30 still produced a damaged-OCR topic
+(68 *Islam Info* issues, median passage share 0.252, while thematic topics sat
+at 0.04–0.09); 0.20 drops 8.6 % of French periodical passages after boilerplate
+removal and 0.19 % of press passages.
 
 ## Label relevance
 
