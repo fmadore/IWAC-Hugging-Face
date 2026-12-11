@@ -1,7 +1,7 @@
 # CLAUDE.md
 
-Python pipeline that mirrors the **Islam West Africa Collection (IWAC)** from an
-Omeka S archive (https://islam.zmo.de/api) into Hugging Face datasets.
+Python pipeline that mirrors the **Islam West Africa Collection (IWAC)** from its
+Omeka S site (https://islam.zmo.de/api) into Hugging Face datasets.
 
 ## Canonical ingestion contract
 

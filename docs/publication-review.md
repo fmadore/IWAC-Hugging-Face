@@ -3,7 +3,7 @@
 **Implementation update (2026-10-02):** the new hardening branch addresses the
 remaining code-level findings below, including private-destination enforcement,
 parent/property visibility, atomic data/card publication, replayable default
-invalidation, persisted enrichment provenance, immutable model/run artifacts,
+invalidation, persisted enrichment provenance, immutable model/run artefacts,
 wheel packaging and a hashed research environment. It also corrects holdout and
 analysis methodology and adds empirical-review tools. See
 [the migration guide](hardening-migration.md), [ingestion contract](ingest-contract.md)
@@ -20,14 +20,14 @@ or a validation of the paper's scientific results.
 
 ## Assessment
 
-The pipeline has a useful modular core: `iwac_common` centralizes the subset
+The pipeline has a useful modular core: `iwac_common` centralises the subset
 registry, upload orchestration, metadata extraction, Hub merging, and verified
 writes. Fail-closed fetches, per-row content masking, column allowlisting,
 revision checks, and ID-based joins are strong foundations. A wholesale rewrite
 before publication would add risk without addressing the most consequential
 problems below.
 
-The repository is not yet a fully reproducible publication artifact. Address
+The repository is not yet a fully reproducible publication artefact. Address
 the high-priority findings, then archive one validated code/data/model/environment
 snapshot. Passing tests alone does not establish that published enrichments
 match the current source text.
@@ -41,12 +41,12 @@ changed and which runs apply it to the data.
 | # | Finding | Status |
 |---|---|---|
 | 1 | Resumed enrichments not tied to inputs | Addressed: every cache entry carries a hash of its input; filenames name the repository |
-| 2 | Credentials in error logs | Addressed: transport errors sanitized at the HTTP boundary, raised `from None`; reproduced and tested |
+| 2 | Credentials in error logs | Addressed: transport errors sanitised at the HTTP boundary, raised `from None`; reproduced and tested |
 | 3 | Refreshed text keeps old computed columns | Addressed in part on 2026-09-25: uploads detect changed source text per `schema.DERIVED_FROM`, record a worklist, and `--invalidate-derived` clears the stale values. Since 2026-10-02 invalidation is the default and enrichments persist per-row input/config provenance |
 | 4 | Analysis provenance | Addressed: run manifests with code SHA, dataset revision, arguments and output hashes; `pipeline_version` read from package metadata |
 | 5 | Editable-only packaging | Open on 2026-09-25; addressed 2026-10-02 (installed `iwac-*` commands, wheel tested in CI) |
 | 6 | Publication environment lock | Open on 2026-09-25; addressed 2026-10-02 (hashed `requirements-lock.txt`) |
-| 7 | Vector validation checks length only | Addressed: flat, finite, numeric vectors; blank ids rejected on every write path |
+| 7 | Vector validation checks length only | Addressed: flat, finite, numeric vectors; blank IDs rejected on every write path |
 | 8 | Non-atomic publication | Open on 2026-09-25; addressed 2026-10-02 (all subsets and card schemas commit together under a parent-revision precondition) |
 
 ## Findings as reviewed on 2026-09-07, ordered by priority
@@ -84,7 +84,7 @@ A failed authenticated request can therefore expose credentials in terminal
 output or a saved log. This review did not inspect credential files or establish
 that an actual disclosure has occurred.
 
-Remediation: convert transport errors to sanitized exceptions at the HTTP
+Remediation: convert transport errors to sanitised exceptions at the HTTP
 boundary and redact sensitive query parameters from every retry/terminal error.
 Check exception chaining and traceback logging too; changing one log line is
 insufficient. Use synthetic credentials in tests and assert that neither plain
@@ -97,7 +97,7 @@ An existing item's changed OCR does not invalidate its embeddings, lemmas,
 lexical metrics, or topic assignments. Incremental `empty` processing then
 skips already-populated values.
 
-This behavior protects expensive enrichments but can silently leave a row whose
+This behaviour protects expensive enrichments but can silently leave a row whose
 metadata/text and derived values describe different versions of the document.
 It is separate from the interrupted-cache problem above.
 
@@ -105,14 +105,14 @@ Remediation: record input fingerprints for derived outputs or maintain a
 changed-input worklist and explicitly recompute affected stages. Define a
 dependency graph: OCR changes affect different columns than table-of-contents
 or image changes. Avoid blanket clearing of historical sentiment annotations,
-which are a distinct upstream research artifact. A new published provenance
+which are a distinct upstream research artefact. A new published provenance
 column would require deliberate schema and public-allowlist review.
 
 ### 4. Medium: analysis outputs do not carry a complete provenance record
 
 Evidence: `_common.load_subset_dataframe` captures a Hub revision in dataframe
 attributes, and the mirror has hashes, but the summary writers in
-`analyses/topic_prevalence.py` and `analyses/keyness_bursts.py` do not serialize
+`analyses/topic_prevalence.py` and `analyses/keyness_bursts.py` do not serialise
 that revision. Output names are fixed and successive runs replace them.
 `modeling.save_model_parameters` also contains a hardcoded pipeline version
 (`1.1.0`) distinct from project metadata (`1.0.0`).
@@ -120,7 +120,7 @@ that revision. Output names are fixed and successive runs replace them.
 Remediation: use one shared run-manifest helper recording code SHA and dirty
 state, dataset repository/SHA, command arguments, software/model versions,
 input/model hashes, UTC time, and output hashes. Write each run to a distinct
-directory. Archive the exact artifacts used for figures and tables; do not rely
+directory. Archive the exact artefacts used for figures and tables; do not rely
 on a seed or a model-directory name alone.
 
 ### 5. Medium: packaging supports an editable checkout only
@@ -170,8 +170,8 @@ the newly hardened merge input boundary.
 
 Remediation: share one vector validator between dataframe and Dataset paths;
 require one-dimensional finite numeric vectors while retaining intentional
-null/empty handling. Share a nonblank ID contract across all write paths.
-Tests should cover wrong types, nested arrays, nonfinite coordinates, and
+null/empty handling. Share a non-blank ID contract across all write paths.
+Tests should cover wrong types, nested arrays, non-finite coordinates, and
 valid Arrow/NumPy representations.
 
 ### 8. Medium: publication is sequential, not an atomic multi-subset transaction
@@ -203,12 +203,12 @@ requirement; this is a larger write-path change requiring dedicated tests.
   a full resident N-by-N matrix. Its compute cost is still quadratic. Benchmark
   before replacing it with approximate search, which changes retrieval results.
 - Hub analysis column selection happens after `load_dataset`; it reduces pandas
-  materialization but does not guarantee column-pruned downloads. Profile the
+  materialisation but does not guarantee column-pruned downloads. Profile the
   download path before claiming network savings.
 - At review time coverage was measured only over `iwac_common`. CI now
   measures the complete production tree (`--cov=.`) and keeps the 70% gate on
-  `iwac_common` only (`scripts/check_coverage.py --core-min 70`). Prioritize
-  cache invalidation, transport failure handling, and real CLI behavior over
+  `iwac_common` only (`scripts/check_coverage.py --core-min 70`). Prioritise
+  cache invalidation, transport failure handling, and real CLI behaviour over
   raising the coverage percentage with shallow tests.
 
 No runtime or peak-memory benchmark was performed; these are code-based

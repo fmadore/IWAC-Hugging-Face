@@ -1,6 +1,6 @@
 # Research validation and corpus diagnostics
 
-The analysis tools describe the digitized IWAC corpus. They cannot establish
+The analysis tools describe the digitised IWAC corpus. They cannot establish
 representativeness of the historical press, public opinion, or Muslim life.
 Outlet availability, acquisition, preservation, OCR, date uncertainty and model
 coverage are part of the research design and should accompany substantive claims.
@@ -59,7 +59,7 @@ The stable-outlet flag identifies outlets with at least `--min-outlet-year`
 eligible documents **in every year of the requested window**, including years with
 zero records. Outlet IDs are preferred to names and scoped by country. Select a
 meaningful year window: the broad default 1900–2100 intentionally yields no stable
-outlets in most research corpora. Use the exported source IDs to rerun an analysis on
+outlets in most research corpora. Use the exported source IDs to re-run an analysis on
 that cohort, compare results with the complete cohort, and discuss the difference:
 
 ```bash
@@ -71,7 +71,7 @@ iwac-analyze topics --input snapshot.parquet \
 line; `--ids-where COLUMN` keeps only the CSV rows whose column is true. The
 cohort filter is available on `topics`, `topic-sentiment`, `keyness` and
 `entities`. The flag supports a sensitivity analysis; it does not reweight or
-repair the archive.
+repair the collection.
 
 ## 2. Build an independent annotation exercise
 
@@ -90,7 +90,7 @@ is the entire supplied snapshot, including unannotated rows; filter the input in
 reproducible way if the intended target population is narrower.
 
 A disjoint challenge set oversamples within-generation model disagreements. Supply
-`--difficult-ids expert_flags.txt` to prioritize sources identified as difficult by a
+`--difficult-ids expert_flags.txt` to prioritise sources identified as difficult by a
 historian; unknown IDs fail rather than silently disappearing. Selected challenge
 cases have **no probability weight**. A difficult source already selected in the
 probability sample stays there and is not duplicated. `--generation` selects one
@@ -104,9 +104,9 @@ quoted stance, negative event, uncertainty and notes. Machine predictions,
 sample group, stratum, weights and selection reasons are omitted from all three.
 The design fields live in `annotation_review_selection_audit.csv`, joined on
 `o:id` after annotation; it is for study management, not initial annotation.
-Source links allow close reading in the archive. Excerpts are omitted by default.
+Source links allow close reading in the collection. Excerpts are omitted by default.
 `--excerpt-chars 1500` explicitly includes text from `--text-column OCR`; it may
-export restricted text and should only be used for an authorized review workspace.
+export restricted text and should only be used for an authorised review workspace.
 Short excerpts can omit attribution or a reversal of stance, so read the whole source.
 
 Before annotation, freeze the codebook, target definitions and adjudication procedure.
@@ -131,7 +131,7 @@ iwac-analyze topic-review --input snapshot.parquet \
 For each `(model_id, topic_id)`, the sheet includes documents with the largest
 stored dominant-topic probabilities, then disjoint borderline documents with the
 smallest dominant-minus-runner-up margin. Borderline selection requires at least
-two valid, consistent saved top-k probabilities. It never renormalizes a truncated
+two valid, consistent saved top-k probabilities. It never renormalises a truncated
 distribution or substitutes low dominant probability for a missing runner-up.
 This is purposive evidence for interpretation, not a random validation sample.
 
@@ -141,7 +141,7 @@ and listed in an exclusion ledger. `--allow-legacy-model-names` opts into review
 those historical estimates, clearly marked identity unverified. This flag does not
 make two similarly named models equivalent or reconstruct the original bundle.
 
-Record an approved label, description, fit judgment, supporting source IDs, reviewer
+Record an approved label, description, fit judgement, supporting source IDs, reviewer
 and notes. Review both typical and borderline texts and compare alternative models
 through their words and linked texts. Keep topic identity scoped to its exact bundle:
 the same topic count and random seed do not preserve the meaning of topic 17 after
@@ -154,7 +154,7 @@ iwac-analyze reprints --input snapshot.parquet \
   --min-cosine 0.91 --min-jaccard 0.45 --shingle-size 3 --top-k 20
 ```
 
-A pair must pass both normalized embedding cosine similarity and lexical Jaccard
+A pair must pass both normalised embedding cosine similarity and lexical Jaccard
 similarity of case-folded word trigrams. The supplied thresholds are starting points
 for calibration, not validated IWAC operating points.
 
@@ -179,7 +179,7 @@ pairs form 626 families of at most 7 items (median 2); 627 on the 2026-11-25
 run below. Families are dealt to
 the halves in hashed order, each to the half with fewer positive pairs so far,
 so the positives stay balanced; an item in no family takes a side from the hash
-of its own id. A pair whose two items fall on different sides is excluded from
+of its own ID. A pair whose two items fall on different sides is excluded from
 both halves and counted (`pairs_excluded_straddling`), so no item appears in
 both halves. Held-out figures carry bootstrap intervals resampling whole units,
 a pair's family or else the pair itself (none below `MIN_BOOTSTRAP_CLUSTERS`
@@ -241,12 +241,12 @@ sample) 0.97 selects 778 pairs at 0.936 precision. The prefilter's low
 precision is by design: it only decides which pairs get the lexical check.
 Both defaults are confirmed, and 0.97 is the lowest grid cutoff meeting the
 precision target on the production mix (0.965 gives 0.849, 0.975 gives 0.972
-at 0.582 recall). These figures describe agreement with the lexical label, not
-adjudicated reprints; adjudicate pairs before citing reprint counts.
-The label is a lexical proxy over top-k neighbours, not an adjudicated reprint. Semantic similarity without
+at 0.582 recall). These figures measure agreement with the lexical proxy over
+top-k neighbours, not adjudicated reprints; adjudicate pairs before citing
+reprint counts. Semantic similarity without
 lexical overlap suggests shared subject matter, not necessarily copying. OCR errors,
-abridgments, translations and boilerplate can respectively hide or create matches.
-The default text field is OCR; `--text-column` is explicit because lemmatized text
+abridgements, translations and boilerplate can respectively hide or create matches.
+The default text field is OCR; `--text-column` is explicit because lemmatised text
 changes the meaning of lexical evidence.
 
 The command requires a single stored embedding configuration fingerprint. Mixed
@@ -255,15 +255,15 @@ known configurations or dimensions fail. Legacy rows lacking fingerprints requir
 vector dimensions alone do not prove model compatibility. The command does not
 claim that the legacy model identity or input provenance has been recovered.
 
-Only the highest `--top-k` semantic neighbors per item receive lexical checks.
-The union of directed neighbor lists forms unique candidate pairs. Results are
+Only the highest `--top-k` semantic neighbours per item receive lexical checks.
+The union of directed neighbour lists forms unique candidate pairs. Results are
 deterministic across input order, including ties. Blockwise matrix multiplication
 limits memory to approximately `block-size × eligible-documents` similarities,
 but exact search remains quadratic in corpus size. The summary counts truncated
-neighbor lists and lexical comparisons; increasing top-k can improve recall while
+neighbour lists and lexical comparisons; increasing top-k can improve recall while
 increasing lexical work. `--max-days 30` optionally requires exact day dates and
 restricts pairs to a 30-day gap; partial dates are explicitly excluded instead of
-being interpreted as January 1. No date-window restriction applies by default.
+being interpreted as 1 January. No date-window restriction applies by default.
 
 All output pairs are marked `candidate_unverified`, with blank `human_reprint`,
 reviewer and notes fields. No item is removed or automatically assigned to a reprint

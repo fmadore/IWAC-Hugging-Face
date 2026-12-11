@@ -55,7 +55,7 @@ Each adapter emits:
 | --- | --- |
 | `item_is_public` | True only when the parent has explicit `o:is_public: true`. Missing visibility is false. |
 | `private_fields` | Sorted flat-column names containing values that are private or lack explicit visibility evidence. |
-| `OCR_is_public` | True only when the parent is public and every nonempty content value is explicitly public. |
+| `OCR_is_public` | True only when the parent is public and every non-empty content value is explicitly public. |
 
 The complete mirror retains private values. The public projection removes
 private parent rows and masks directly restricted source columns. A
@@ -67,12 +67,12 @@ private primary media resource also restricts its file/thumbnail/manifest
 pointers. Retired annotation columns preserved from the baseline retain any
 previously known field restrictions.
 
-The external-id columns are the one exception to the property-level rule.
+The external-ID columns are the one exception to the property-level rule.
 `wikidata`, `openalex` (`references`, `index`) and `orcid` (`index`) hold the
-bare ids of the `dcterms:identifier` URIs on those hosts
+bare IDs of the `dcterms:identifier` URIs on those hosts
 (`EXTERNAL_ID_COLUMNS` in `iwac_common/schema.py`), and each value is routed
 to its column by host: a private ORCID restricts `orcid` only, while a public
-Wikidata id beside it stays published. `identifier` keeps the conservative
+Wikidata ID beside it stays published. `identifier` keeps the conservative
 property-level rule, so any private identifier value still restricts it.
 
 Existing explicitly approved computed derivatives follow the public policy in
@@ -93,7 +93,7 @@ Two published aggregates follow the same visibility rule:
 - **`related_articles`.** The neighbour pool is the public items only; a
   private row gets null, and a public item whose OCR is private remains a
   neighbour. The public projection strips any neighbour entry naming an
-  unpublished id, and validation refuses one that remains
+  unpublished ID, and validation refuses one that remains
   (`NEIGHBOUR_ID_COLUMNS` in `iwac_common/write_policy.py`).
 
 Old datasets do not have sufficient parent/property visibility metadata. Run
@@ -142,12 +142,12 @@ the queue. Failed writes retain it; dry runs neither stage nor delete it;
 malformed or mismatched worklists fail closed.
 
 A dedicated subset-state lock spans comparison, replay, staging, publication
-and acknowledgment. It lives below the same state root, so two uploads sharing
+and acknowledgement. It lives below the same state root, so two uploads sharing
 a recovery queue cannot delete each other's newly staged work. This is
 separate from the short repository commit lock and the remote expected-revision
 check. A dry run may create the temporary lock but cannot alter its worklist.
 
-After an invalidating upload, rerun the affected enrichment stages. Text/image
+After an invalidating upload, re-run the affected enrichment stages. Text/image
 embedding, lemma, word-count and lexical-metric provenance distinguishes input
 changes from configuration changes and permits selective recomputation in the
 default `missing` mode. A stale-worklist replay is

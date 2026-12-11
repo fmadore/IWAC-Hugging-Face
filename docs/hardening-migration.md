@@ -4,7 +4,7 @@ This implementation changes code and tests. It does not retroactively correct
 existing Hub values, regenerate topic models, run paid inference or validate
 historical claims. Apply the following sequence first to scratch repositories,
 then retain the exact validated code/data/model/environment revisions used in
-research. Do not mix outputs from the previous and new methods without labeling
+research. Do not mix outputs from the previous and new methods without labelling
 the difference.
 
 Sections 1–6 below describe the October 2026 migration. The next section is
@@ -78,7 +78,7 @@ carried them, even privately. Running `lexical` elsewhere would add columns
 that `iwac-publish-public` refuses as unreviewed; publishing them would need a
 rights review per subset, not a silenced guard.
 
-What changes: tokenizer version 4 (`TOKENIZER_VERSION` in
+What changes: tokeniser version 4 (`TOKENIZER_VERSION` in
 `iwac_common/text_utils.py`). For a row whose languages include French an
 elided clitic is a word of its own (`l'église` counts 2, like `la mosquée`);
 other languages keep an apostrophe inside the word. `n'`/`m'` before a
@@ -88,7 +88,7 @@ is the clitic, so an all-caps `N'EST` splits like `n'est`. `nb_mots` and the MAT
 token stream come from the same function with the row language. `nb_mots` now
 carries private provenance columns, and both stages compare stored provenance
 with the current text, language and configuration, so the default `missing`
-mode recomputes every count and metric written under an older tokenizer or
+mode recomputes every count and metric written under an older tokeniser or
 without provenance; `--update-mode all` is not needed. Readability
 (`Lisibilite_OCR`) stays monolingual-French only and is null below
 `MIN_READABILITY_WORDS` words or `MIN_READABILITY_SENTENCES` sentences, above
@@ -109,7 +109,7 @@ iwac-process lemmas --config references --language Anglais -y
 The default language is `Français`; `references` needs the second, English
 pass. What changes: `LEMMA_LOGIC_VERSION` 4. Hyphenated and apostrophe words
 stay whole (`côte-d'ivoire`, `sous-préfet`, `aujourd'hui`, `quelqu'un`);
-transliterations the French tokenizer splits are rejoined (`jama'at`, `da'wa`,
+transliterations the French tokeniser splits are rejoined (`jama'at`, `da'wa`,
 `qur'an`); N'/M' before a consonant is a name whatever its case (`n'guessan`,
 `n'diaye`, `m'bow`), while an all-caps `N'EST` is the clitic; a word broken by
 a line-end hyphen is rejoined when the model's vectors know the joined form
@@ -215,7 +215,7 @@ iwac-publish-public
 ```
 
 The projection strips any `related_articles` entry that names an unpublished
-id, and validation refuses one that remains (`NEIGHBOUR_ID_COLUMNS`,
+ID, and validation refuses one that remains (`NEIGHBOUR_ID_COLUMNS`,
 `strip_unpublished_neighbours` in `iwac_common/write_policy.py`). Columns
 approved with `--approve-columns` are written to `public_columns.json` only
 after the verified push succeeds.
@@ -229,9 +229,11 @@ iwac-analyze similarity-calibration
 
 The calibration now splits by lexical reprint family into item-disjoint halves
 (`SPLIT_VERSION` 3) and reports bootstrap intervals; the figures previously
-quoted for 0.91 and 0.97 came from a per-pair split. The re-run on 2026-11-25
-confirmed 0.91 and chose 0.965 on the calibration half; 0.97 was kept. Its
-held-out figures are in
+quoted for 0.91 and 0.97 came from a per-pair split. The first family-split
+re-run on 2026-11-25 confirmed 0.91 and chose 0.965 on the unweighted
+calibration half; the 2026-12-09 re-run on the same split weighted to the
+production class mix confirmed both defaults (0.91 and 0.97). Its held-out and
+production-mix figures are in
 [the research validation protocol](research-validation.md). Re-run any
 analysis whose output you cite, since word counts, lemmas, topics, consensus,
 neighbours and the shared date rule (`analyses/_research.py:point_years`) all
@@ -240,7 +242,7 @@ changed underneath them.
 **DOI.** Before minting a dataset DOI, verify the published projection itself,
 not just the publisher's guards: load each content subset from the public repo
 and confirm that no row flagged `OCR_is_public = false` carries `OCR`,
-`lemma_text` or `lemma_nostop`, and that no `related_articles` entry names an id
+`lemma_text` or `lemma_nostop`, and that no `related_articles` entry names an ID
 absent from the published subset. Mint only on
 `fmadore/islam-west-africa-collection`, at a deliberate release point
 (CLAUDE.md, "DOIs").
@@ -256,7 +258,7 @@ python -m pip check
 ```
 
 Install the required spaCy model packages for the languages you process. They
-are separate trained artifacts, not part of the Python dependency lock; preserve
+are separate trained artefacts, not part of the Python dependency lock; preserve
 their distributions and record the versions captured in enrichment provenance.
 For a wheel install, use the package's `nlp` and `analysis` extras (or `all`) as
 needed, and set `IWAC_WORK_DIR` to a writable directory.
@@ -303,7 +305,7 @@ or media refresh overrides preserve values privately until successful refetch.
 
 Text and image embeddings, lemmas, word counts and lexical metrics persist
 input/configuration fingerprints.
-Existing nonempty values without compatible provenance are recomputed once,
+Existing non-empty values without compatible provenance are recomputed once,
 even in incremental mode. Plan inference cost accordingly. Source and method
 changes then permit selective recomputation. Empty inputs clear obsolete values.
 
@@ -334,13 +336,13 @@ and reprint tools reject mixed known configurations; legacy/public vectors that
 lack provenance require an explicit `--allow-unverified-embeddings` exploratory
 option, which does not establish compatibility.
 
-Lemmatization skips missing/ambiguous language and multilingual records by
+Lemmatisation skips missing/ambiguous language and multilingual records by
 default; `--multilingual primary` explicitly applies the first metadata language.
 French readability requires monolingual French, not simply a first-listed French
 label, and enough evidence (the minimum word, sentence and words-per-sentence
 thresholds described above). Invalid/inapplicable inputs remain null. MATTR preserves Unicode combining
 marks and applies French clitic handling only to French inputs. These policy
-changes require rerunning lexical/lemma stages before comparing their outputs.
+changes require re-running lexical/lemma stages before comparing their outputs.
 
 ```bash
 iwac-process embeddings --help
@@ -359,7 +361,7 @@ full recomputation from a known source snapshot.
 
 ## 4. Refit and identify topic models
 
-See [the model bundle contract](lda-model-bundles.md) for artifact layout and
+See [the model bundle contract](lda-model-bundles.md) for artefact layout and
 verification. New fits write immutable bundles under `<model-root>/bundles/<digest>` and an
 atomic `current.json` pointer. `lda_model_name` contains `lda-sha256:<digest>`;
 topic IDs must always be interpreted jointly with that value. Archive previous
@@ -417,7 +419,7 @@ human-validated accuracy estimate.
 Topic trends default to descriptive slopes. Optional Mann–Kendall testing
 states its annual-independence assumption. `--bootstrap-unit newspaper`
 resamples whole outlets within years; intervals remain conditional on the
-observed archive and fitted model, not uncertainty in archive selection or the
+observed collection and fitted model, not uncertainty in collection selection or the
 historical population. Check stable-outlet cohorts and reprint sensitivity.
 Keyness uses the same year/language eligibility for each comparison; authority
 bursts use IDs and export denominator/tagging exposure.
@@ -438,11 +440,11 @@ iwac-mirror --dataset public
 
 The publisher stages all selected subsets plus exact README schemas and commits
 them atomically under a parent revision precondition. A remote conflict requires
-reloading the baseline and rerunning; never force a stale write. Record the final
+reloading the baseline and re-running; never force a stale write. Record the final
 verified public revision before making figures, citations or release metadata.
 No DOI or release is created by this migration.
 
 Analysis runs retain full output bytes and environment manifests under unique
 run directories. Keep the input snapshot or immutable Hub revision, exact model
-bundle, Python lock and spaCy artifacts together. Use a clean Git commit for a
+bundle, Python lock and spaCy artefacts together. Use a clean Git commit for a
 publication run: untracked code is deliberately not copied into run archives.

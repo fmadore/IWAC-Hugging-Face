@@ -54,7 +54,7 @@ reuse them. Keep install ranges separate from the exact research lock.
 - Never call `Dataset.push_to_hub` directly. Route writes through `iwac_common.hub.push_dataset_verified` / `push_datasets_verified` (or `post-processing/_common.py:push_dataset`). Full writes require private destinations; public mode revalidates the projection and commits data plus card atomically.
 - Treat a failed Hub baseline read, missing Omeka total-count header, mapper exception, or media transport error as fatal by default. Overrides must preserve the affected existing Hub values.
 - Join computed outputs on `o:id`; never assume two Hub reads have the same row order.
-- Add stable subset/resource-class/embedding facts to `iwac_common/schema.py`, not another local list — including a new integer column (`int_columns`) and the source a new computed column derives from (`DERIVED_FROM`).
+- Add stable subset/resource-class/embedding facts to `iwac_common/schema.py`, not another local list, including any new integer column (`int_columns`) and the source a new computed column derives from (`DERIVED_FROM`).
 - Do not round-trip a whole subset through pandas to set one column's type: `to_pandas()` turns nullable ints into `float64`. Declare output types (`map_with_progress(..., output_types=...)`); the gateway's conform step is a backstop.
 - Join content subsets to `index` on the `*_ids` columns, not on display titles.
 - A new public column must be reviewed in `iwac_common/public_columns.json`. Full-text-like columns belong in the masked content contract, not merely the public allowlist.
@@ -62,7 +62,7 @@ reuse them. Keep install ranges separate from the exact research lock.
 
 ## Tests expected with changes
 
-Bug fixes need a regression test that fails without the fix. Schema and pipeline changes should cover failure paths as well as the happy path: duplicate/missing IDs, truncated reads, revision conflicts, partial mapping/media failures, rights flags, and reload verification are all first-class behavior.
+Bug fixes need a regression test that fails without the fix. Schema and pipeline changes should cover failure paths as well as the happy path: duplicate/missing IDs, truncated reads, revision conflicts, partial mapping/media failures, rights flags, and reload verification are all first-class behaviour.
 
 The GitHub branch should require `static-checks`, `Installed wheel`, and every
 `Tests (…)` matrix job before merging. Branch protection is a repository setting

@@ -23,7 +23,7 @@ current panel precedes its history rather than trailing it.
 
 ## Generations
 
-| Generation | Models (registry ids) | Campaign | Subjectivité | Status |
+| Generation | Models (registry IDs) | Campaign | Subjectivité | Status |
 |---|---|---|---|---|
 | 2 | `gpt-5.6-luna`, `mistral-small-2603`, `deepseek/deepseek-v4-flash-0731`, `google/gemma-4-31b-it`, `Qwen/Qwen3.8-27B`, `claude-haiku-5-5` | 2026-08; Haiku 2026-10 | label (`string`) | Live |
 | 1 | `gemini-3-flash-preview`, `gpt-5-mini`, `ministral-14b-2512` | 2026-01/02 | integer 1–5 (nullable `int64`; `float64` in revisions published before the canonical types) | Frozen |
@@ -69,10 +69,10 @@ scale is needed for both.
 generation-specific columns: `consensus_g<n>_polarite`,
 `consensus_g<n>_centralite`, `consensus_g<n>_subjectivite_score`,
 `sentiment_g<n>_disagreement` and `consensus_g<n>_instrument_id`. The
-instrument id fingerprints each member's `INSTRUMENT_FIELDS` (model id,
+instrument ID fingerprints each member's `INSTRUMENT_FIELDS` (model ID,
 generation, sampling configuration, prompt fingerprint) and
 `CONSENSUS_RULE_VERSION`; column prefixes, labels, campaigns and Omeka
-properties are left out, so freezing a generation keeps its id.
+properties are left out, so freezing a generation keeps its ID.
 
 - A label consensus is the strict majority (more than half of the models that
   voted). It is `""` when at least two models rated the row and none has a
@@ -89,7 +89,7 @@ The report gives Krippendorff's alpha with the **ordinal** coefficient as the
 primary reading (interval and nominal secondary), a nominal alpha for polarité
 that includes "Non applicable", pairwise Cohen's kappa and exact-agreement
 rates. The dispute share is computed over rows with at least two raters. The
-subjectivité dispute rule fires more often the more raters a row has, so
-dispute rates are not comparable across generations of different panel size;
-the report records the panel size beside them. Agreement among related models
-is not a human-validated accuracy estimate.
+subjectivité dispute rule triggers more often as the number of raters per row
+increases, so dispute rates are not comparable across generations of different
+panel size; the report records the panel size beside them. Agreement among
+related models is not a human-validated accuracy estimate.

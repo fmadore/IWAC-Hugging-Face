@@ -3,7 +3,7 @@
 New fits write immutable model bundles under `--model-path/bundles/<sha256>/`.
 `current.json` selects the latest bundle; previous fits remain available. Each
 bundle's manifest covers the model, dictionary, phrase models, frozen
-preprocessing, labels and training parameters. Readers verify all artifact
+preprocessing, labels and training parameters. Readers verify all artefact
 hashes before loading. `lda_model_name` now carries `lda-sha256:<digest>`.
 Always join on **both `lda_model_name` and `lda_topic_id`**: fixing the number
 of topics does not preserve topic meanings after a refit.
@@ -17,7 +17,7 @@ requires a new fit. Missing language is excluded unless
 Existing model directories remain usable through an explicit
 `--allow-legacy-preprocessing` option. Their saved stopwords and available
 settings are restored, but missing collocation settings must be reconstructed
-from current code. Such artifacts receive `lda-legacy-sha256:<digest>`; this
+from current code. Such artefacts receive `lda-legacy-sha256:<digest>`; this
 identifies the available bytes plus effective reconstructed preprocessing,
 not a fully recovered historical instrument. Changed reconstructed settings
 produce a new legacy identity.
@@ -35,7 +35,7 @@ Long subsets train on chunks (`--chunk-words`), but evidence is counted per
   `constants.py`, overridable per preset).
 
 Fits that record `phrase_min_docs` carry frozen preprocessing version 2 with
-`document_frequency_unit: source_document`. Bundles fitted before keep their
+`document_frequency_unit: source_document`. Bundles fitted earlier keep their
 recorded behaviour at prediction; the rule applies from the next `--mode fit`.
 
 ## Choosing k: the sweep is a diagnostic
@@ -117,7 +117,7 @@ the lists are removed from their text.
 Coherence is a diagnostic, not a universal quality grade. Inspect seed
 stability, alternative preprocessing, representative documents and borderline
 assignments before interpreting a topic historically. These checks do not
-replace expert validation or an account of archive selection.
+replace expert validation or an account of collection selection.
 
 ## Input gates (preprocessing version 3)
 
@@ -129,7 +129,7 @@ Code: `post-processing/lda_topic_modeling/gates.py`.
 
 | Gate | Subset | Kind | What it does |
 |---|---|---|---|
-| `boilerplate` | publications | text, frozen | Token 6-grams of `lemma_nostop` present in at least 30 % of the issues of one title (titles with 10+ issues) are detected on the training texts and removed subset-wide before tokenization: mastheads, impressums, rubric headers, fixed epigraphs (#62). The frozen list is in the bundle's preprocessing, by title. |
+| `boilerplate` | publications | text, frozen | Token 6-grams of `lemma_nostop` present in at least 30 % of the issues of one title (titles with 10+ issues) are detected on the training texts and removed subset-wide before tokenisation: mastheads, impressums, rubric headers, fixed epigraphs (#62). The frozen list is in the bundle's preprocessing, by title. |
 | `passage_gate` | publications | text, frozen | 500-token passages whose share of tokens outside a reference vocabulary exceeds `max_oov_share` (0.20) are dropped: damaged OCR and tabular name lists (#62). The vocabulary (lemma types of 5+ French press articles), its source revision and the threshold are frozen. A short tail is judged with the passage before it. French press vocabulary only: not configured for other languages or subsets. |
 | `language_guard` | references | rows, per run | A row whose `lemma_text` function words read as another language than its catalogued `language` is neither trained on nor assigned a topic; it keeps `lda_model_name` like an excluded row and is logged so the language can be corrected in Omeka (#63). Recorded as `language_guard_exclusions`. |
 | `edition_dedup` | references | rows, training only | A document whose distinct 5-grams are at least half covered verbatim by documents already kept (shortest first) is left out of training: the second edition of a study, an edited volume whose chapters are present. Prediction still assigns it. Recorded as `edition_duplicates` (`{dropped: [covering ids]}`) (#63). |
@@ -179,18 +179,18 @@ document IDs, text hashes and distribution values. A changed dataset revision
 is acceptable only insofar as those item inputs still match; newly eligible
 items are inferred with the frozen model. A stale existing item is an error.
 The metadata also verifies the effective preprocessing fingerprint. Inference
-uses a document-specific initialization derived from its token sequence, so
+uses a document-specific initialisation derived from its token sequence, so
 skipping cached rows does not change estimates for uncached rows.
 
 Prevalence defaults to descriptive slopes. `--trend-test mann-kendall` enables
 an explicitly conditional test requiring independent annual observations;
 neither its p-values nor BH adjustment correct temporal dependence or changing
-archive coverage. Within-year bands resample documents by default. Use
+collection coverage. Within-year bands resample documents by default. Use
 `--bootstrap-unit newspaper` to resample whole outlet clusters where outlet
 metadata is complete; fewer than two outlets yield undefined bands. Both
-choices condition on the fitted model and exclude archive-selection, OCR and
-model-estimation uncertainty. Frequency tables describe eligible archived
-documents, not all press coverage or public opinion.
+choices condition on the fitted model and exclude collection-selection, OCR and
+model-estimation uncertainty. Frequency tables describe eligible documents in
+the collection, not all press coverage or public opinion.
 
 Only valid single-year, month or day dates enter annual prevalence, under the
 rule every analysis shares (`analyses/_research.py:point_years`). Date ranges,

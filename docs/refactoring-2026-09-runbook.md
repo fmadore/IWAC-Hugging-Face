@@ -17,9 +17,9 @@ what can only be done by hand.
 | Change | Takes effect on the Hub when |
 |---|---|
 | Canonical types: nullable `int64` for `nb_pages`, `hijri_*`, `pub_year`, `nb_mots`, `lda_topic_id`, `frequency`, `duration_seconds` and the generation-1 subjectivité scores; `list<float32>` embeddings (≈ ⅓ smaller parquet) | the next push of each subset, by any script — the write gateway conforms every push |
-| New columns: `*_ids` (authority ids), `pub_year`, `pub_date_precision`, `references.abstract_en`, `latitude`/`longitude` (`index`, `images`) | the next upload of each subset |
+| New columns: `*_ids` (authority IDs), `pub_year`, `pub_date_precision`, `references.abstract_en`, `latitude`/`longitude` (`index`, `images`) | the next upload of each subset |
 | Stable column order (the Hub's order is kept; new columns slot in beside their mapper neighbour) | the next upload |
-| `index.frequency` joined on authority ids; multi-country rows counted per country; unparseable dates excluded from `first_occurrence`/`last_occurrence` | the next `index` upload, **after** the content subsets carry `*_ids` |
+| `index.frequency` joined on authority IDs; multi-country rows counted per country; unparseable dates excluded from `first_occurrence`/`last_occurrence` | the next `index` upload, **after** the content subsets carry `*_ids` |
 | `nb_mots` single definition (references, audiovisual changed; the other subsets already used it) | the next references/audiovisual upload |
 | `Lisibilite_OCR` only for primary-French rows *(superseded: readability is now computed only for rows whose sole language is French, with minimum-evidence thresholds)* | `calculate_lexical_richness.py --update-mode all`, per subset |
 | references bibliographic numbers kept verbatim (`"iv, 250"` was blanked) | the next references upload |
@@ -62,7 +62,7 @@ what can only be done by hand.
    ```
 
    Repeat for `publications`, `documents`, `references` and `audiovisual`.
-   Word counts and Hijri dates need no re-run. *(Superseded: the tokenizer and
+   Word counts and Hijri dates need no re-run. *(Superseded: the tokeniser and
    the Hijri date parser changed afterwards, and both now need a re-run; see
    the migration guide.)*
 5. Publish the projection. The new columns are already allowlisted in
@@ -84,7 +84,7 @@ what can only be done by hand.
   - replace `float64` with `int64` for the integer columns, and describe the
     embeddings as float32 sequences;
   - `index.frequency`: counts *items* in articles, publications, references and
-    audiovisual, joined on authority id (the card currently omits
+    audiovisual, joined on authority ID (the card currently omits
     audiovisual);
   - `first_occurrence`/`last_occurrence`: the earliest/latest parseable
     `pub_date`, whose precision varies (not always `YYYY-MM-DD`);
