@@ -3,8 +3,8 @@ message: >-
   If you use this pipeline in your research, please cite the software as below.
   Cite the dataset separately using the DOI for the revision you analysed.
 title: "IWAC Hugging Face Pipeline"
-version: 1.0.1
-date-released: 2026-09-07
+version: 1.1.0
+date-released: 2026-12-11
 abstract: >-
   Python pipeline that mirrors the Islam West Africa Collection (IWAC) from an
   Omeka S archive into versioned Hugging Face datasets. It maps seven subsets

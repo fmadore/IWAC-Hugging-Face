@@ -250,7 +250,7 @@ CI compiles every module, runs `ruff check` for undefined names and dead imports
 - [Research validation protocol](docs/research-validation.md) — coverage audits, blinded annotation, topic review and reprint calibration
 - [Publication readiness review](docs/publication-review.md) — the 2026-09 review and its follow-up status
 - [Research backlog](RESEARCH_BACKLOG.md) and [contributing guide](CONTRIBUTING.md)
-- Historical: [September 2026 refactoring runbook](docs/refactoring-2026-09-runbook.md), [v1.0.1 release notes](docs/release-1.0.1.md)
+- Historical: [September 2026 refactoring runbook](docs/refactoring-2026-09-runbook.md), [v1.1.0 release notes](docs/release-1.1.0.md), [v1.0.1 release notes](docs/release-1.0.1.md)
 
 ## Limitations and caveats
 
