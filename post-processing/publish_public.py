@@ -410,6 +410,14 @@ def main() -> None:
     approve = {c.strip() for c in args.approve_columns.split(",") if c.strip()}
 
     source_revision = get_repo_revision(args.repo_private, token=token)
+    # The write parent is fixed before the projection is built: a publisher
+    # that lands while this run prepares must make this push conflict, not
+    # become its parent and be overwritten by an older projection (#64).
+    try:
+        target_revision = None if args.dry_run else get_repo_revision(args.repo_public, token=token)
+    except HubBaselineUnavailableError as exc:
+        console.print(f"[red]✗[/red] {exc}")
+        sys.exit(1)
     plans = []
     approved_by_config: dict[str, list[str]] = {}
     for cfg in configs:
@@ -505,7 +513,6 @@ def main() -> None:
             cfg: build_public_dataset(public_df, features)
             for cfg, _content_cols, _kept, _blanked, public_df, features in plans
         }
-        target_revision = get_repo_revision(args.repo_public, token=token)
         with console.status("[bold green]Publishing all selected subsets atomically...", spinner="dots"):
             result = push_datasets_verified(
                 prepared,

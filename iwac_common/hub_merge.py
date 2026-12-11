@@ -24,6 +24,7 @@ their scripts; integer dtype coercion is applied by ``upload_runner`` from
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Iterable, MutableMapping, Optional, Sequence
 
@@ -50,12 +51,21 @@ class ShrinkGuardError(RuntimeError):
     ``allow_shrink=True`` (CLI: ``--force-shrink``) to proceed."""
 
 
+# A dash ending a line: the lemmatiser rejoins "organi-\nsation" but not
+# "organi- sation" (``lemmatize_update_hf.dehyphenate_line_breaks``, which runs
+# after en/em/minus dashes become "-"), so that line break is significant.
+_LINE_END_DASH = re.compile(r"[-–—−][ \t]*\r?\n\s*")
+_LINE_END_DASH_MARK = "-\x00"  # not whitespace, so str.split() keeps it
+
+
 def _normalized_text(value) -> str:
     """Comparable form of a source value: null → "", whitespace collapsed, so
-    a re-wrapped OCR line is not mistaken for a changed text."""
+    a re-wrapped OCR line is not mistaken for a changed text. A dash at a line
+    end stays distinct from a dash before a space, because lemmatisation
+    treats the two differently."""
     if value is None or (isinstance(value, float) and pd.isna(value)):
         return ""
-    return " ".join(str(value).split())
+    return " ".join(_LINE_END_DASH.sub(_LINE_END_DASH_MARK, str(value)).split())
 
 
 def detect_source_changes(
@@ -143,6 +153,7 @@ def merge_with_hub_dataset(
     preserve_existing_ids: Iterable[object] = (),
     preserve_fields_by_id: Optional[Mapping[object, Iterable[str]]] = None,
     revision_out: Optional[MutableMapping[str, str]] = None,
+    pinned_revision: Optional[str] = None,
     derived_from: Optional[Mapping[str, Sequence[str]]] = None,
     invalidate_derived: bool = True,
     stale_out: Optional[MutableMapping[str, dict]] = None,
@@ -167,6 +178,9 @@ def merge_with_hub_dataset(
     when ``allow_initialize=True`` and the Hub confirms that the config is not
     declared. ``revision_out`` receives the baseline repository SHA for an
     optimistic-concurrency check immediately before the later push.
+    ``pinned_revision`` loads the baseline at a revision the caller already
+    read from (index aggregates, for one), so a write that lands in between
+    makes the push conflict instead of becoming its parent.
 
     Stale derived values: with ``derived_from`` (``schema.DERIVED_FROM[config]``)
     rows whose source text changed since the Hub copy are reported, because
@@ -184,9 +198,10 @@ def merge_with_hub_dataset(
 
     new_df = with_canonical_ids(new_df, label="new Omeka data")
 
-    baseline_revision = None
+    baseline_revision = pinned_revision
     if revision_out is not None:
-        baseline_revision = get_repo_revision(repo, token=token)
+        if baseline_revision is None:
+            baseline_revision = get_repo_revision(repo, token=token)
         revision_out["revision"] = baseline_revision
 
     existing_df = _load_baseline(
@@ -197,6 +212,12 @@ def merge_with_hub_dataset(
         # Nothing to restore from: a failed item here could only ship with
         # blank, unrestricted fields, so the contract is to abort.
         _refuse_unrecoverable_failures(preserve_fields_by_id or {}, set())
+        # Likewise a failed mapper: with no baseline row to retain, the item
+        # would silently vanish from the first upload.
+        _preserved_mapper_failures(
+            new_df, pd.DataFrame(index=pd.Index([], dtype=str)),
+            preserve_existing_ids, console,
+        )
         console.print("[yellow]ℹ[/yellow] No existing data on Hub; using new Omeka data directly.")
         return new_df
     validate_ids(existing_df, label=f"existing Hub dataset '{config_name}'")

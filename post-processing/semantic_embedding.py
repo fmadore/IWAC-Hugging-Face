@@ -55,6 +55,7 @@ Dependencies
 import argparse
 import logging
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass
@@ -138,7 +139,9 @@ logger = logging.getLogger(__name__)
 # for multilingual OCR; 7,000 bytes stay far below the 8,192-token context.
 CHUNK_SIZE = 7_000
 CHUNK_OVERLAP = 400
-FORMAT_VERSION = 2
+# 3: byte boundary by binary search, chunks snapped to whitespace, pooled
+# multi-chunk vectors L2-normalized (issue #40).
+FORMAT_VERSION = 3
 # Padded tokens per encoder call. ~16k keeps a CPU batch near one minute, which
 # bounds the work an interruption can lose; raise it on a GPU.
 DEFAULT_BATCH_TOKENS = 16_384
@@ -174,26 +177,58 @@ def drop_retired_columns(ds, config_name: str):
     return (ds.remove_columns(dropped) if dropped else ds), dropped
 
 
+_WHITESPACE = re.compile(r"\s")
+
+
+def _byte_limited_end(text: str, start: int, chunk_size: int) -> int:
+    """Largest ``end`` with ``text[start:end]`` at most ``chunk_size`` UTF-8 bytes.
+
+    Binary search: the byte length grows monotonically with ``end``, so an
+    accented window is cut at its real byte boundary instead of being halved
+    (issue #40: halving cut a 7,000-character French window to ~3,500).
+    """
+    lo, hi = start, min(len(text), start + chunk_size)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(text[start:mid].encode("utf-8")) <= chunk_size:
+            lo = mid
+        else:
+            hi = mid - 1
+    if lo == start:
+        raise ValueError("chunk_size cannot hold one UTF-8 character")
+    return lo
+
+
 def chunk_text(text: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> List[str]:
-    """Whitespace-aware chunks bounded by UTF-8 bytes, preserving all text."""
+    """Whitespace-aware chunks bounded by UTF-8 bytes, preserving all text.
+
+    A chunk ends at the last whitespace character (``\\s``: space, newline,
+    tab) in the second half of its byte-limited window, and the next chunk
+    starts at the first word boundary inside the overlap, so no chunk starts or
+    ends mid-word unless a single "word" fills half a window. Consecutive
+    chunks always touch or overlap, so no text is lost.
+    """
     if chunk_size <= 0 or not 0 <= overlap < chunk_size:
         raise ValueError("Require chunk_size > 0 and 0 <= overlap < chunk_size")
     chunks = []
     start = 0
     while start < len(text):
-        end = min(len(text), start + chunk_size)
-        while len(text[start:end].encode("utf-8")) > chunk_size:
-            if end - start == 1:
-                raise ValueError("chunk_size cannot hold one UTF-8 character")
-            end = start + max(1, (end - start) // 2)
-        if end < len(text):
-            boundary = text.rfind(" ", start + (end - start) // 2, end)
-            if boundary > start:
-                end = boundary
+        end = _byte_limited_end(text, start, chunk_size)
+        if end < len(text) and not text[end].isspace():
+            floor = start + (end - start) // 2
+            cut = next((k for k in range(end - 1, floor, -1) if text[k].isspace()), None)
+            if cut is not None and cut > start:
+                end = cut
         chunks.append(text[start:end])
         if end == len(text):
             break
-        start = max(start + 1, end - min(overlap, (end - start) // 4))
+        candidate = max(start + 1, end - min(overlap, (end - start) // 4))
+        # Snap forward to the start of a word, but never past the chunk end.
+        if candidate > 0 and not text[candidate - 1].isspace():
+            match = _WHITESPACE.search(text, candidate, end)
+            if match:
+                candidate = match.end()
+        start = min(candidate, end)
     return chunks or [text]
 
 
@@ -257,7 +292,8 @@ def embedding_settings() -> Dict[str, Any]:
     return {
         **model_settings(), "document_format": "title: {title} | text: {text}",
         "format_version": FORMAT_VERSION, "chunk_bytes": CHUNK_SIZE,
-        "overlap_chars": CHUNK_OVERLAP, "pooling": "character-weighted-mean",
+        "overlap_chars": CHUNK_OVERLAP, "chunker": "byte-binary-search-whitespace-snapped",
+        "pooling": "character-weighted-mean-l2-normalized",
     }
 
 
@@ -376,7 +412,9 @@ def embed_queue(encoder, queue, row_chunks, plan: RowPlan, row_ids, chunk_vector
 
 
 def pool_rows(plan: RowPlan, row_chunks, chunk_vectors) -> tuple[int, int]:
-    """Length-weighted mean of each row's chunk vectors; ``(partial, multi_chunk)``.
+    """Length-weighted mean of each row's chunk vectors, L2-normalized, so every
+    stored vector is unit-norm like single-chunk and image vectors (issue #40);
+    returns ``(partial, multi_chunk)``.
 
     Rows with any failed chunk end EMPTY — never a truncated average, never a
     stale pre-existing vector — so a re-run retries them.
@@ -389,8 +427,10 @@ def pool_rows(plan: RowPlan, row_chunks, chunk_vectors) -> tuple[int, int]:
             partial_rows += 1
             continue
         multi_chunk += len(chunks) > 1
-        plan.vectors[i] = np.asarray(
-            average_embeddings(vectors, weights=[len(c) for c in chunks]), dtype=np.float32)
+        pooled = np.asarray(
+            average_embeddings(vectors, weights=[len(c) for c in chunks]), dtype=np.float64)
+        norm = np.linalg.norm(pooled)
+        plan.vectors[i] = (pooled / norm if norm > 0 else pooled).astype(np.float32)
     return partial_rows, multi_chunk
 
 

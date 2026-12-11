@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from .constants import CUSTOM_COLLOCATIONS, POST_PHRASE_STOPWORDS
+from .gates import TextGate
 
 
 def text_fingerprint(text) -> str:
@@ -41,7 +42,7 @@ def digest_file(path: Path) -> str:
 
 
 def frozen_preprocessing(stopwords, language, chunk_words, max_chunks_per_doc=None,
-                         phrase_min_docs=None, chunk_weighting=None) -> dict:
+                         phrase_min_docs=None, chunk_weighting=None, text_gates=None) -> dict:
     """Settings that define a model's input transform.
 
     ``phrase_min_docs`` (source-document floor for learned compounds) is
@@ -51,6 +52,9 @@ def frozen_preprocessing(stopwords, language, chunk_words, max_chunks_per_doc=No
     settings keep their earlier fingerprint. ``chunk_weighting`` (how chunk
     distributions are averaged at inference) likewise: absent means the
     legacy ``all_tokens`` weighting, so existing bundles infer as before.
+    ``text_gates`` (from :func:`gates.text_gate_settings`: boilerplate n-grams,
+    passage damage gate) are applied to the raw text at fit and at prediction;
+    present, they bump the settings to version 3.
     """
     settings = {
         "version": 1, "stopwords": sorted(stopwords),
@@ -72,6 +76,9 @@ def frozen_preprocessing(stopwords, language, chunk_words, max_chunks_per_doc=No
         settings["document_frequency_unit"] = "source_document"
     if chunk_weighting is not None:
         settings["chunk_weighting"] = chunk_weighting
+    if text_gates:
+        settings["version"] = 3
+        settings.update(text_gates)
     return settings
 
 
@@ -80,13 +87,23 @@ def chunk_weighting(preprocessing: dict) -> str:
     return preprocessing.get("chunk_weighting", "all_tokens")
 
 
+def text_gate(preprocessing: dict):
+    """The bundle's frozen text gate, or None when it has none (issue #62)."""
+    gate = TextGate(preprocessing)
+    return gate if gate.active else None
+
+
 def prediction_tokenizer_kwargs(preprocessing: dict) -> dict:
-    return {
+    kwargs = {
         "stopwords": set(preprocessing["stopwords"]),
         "min_token_length": preprocessing["min_token_length"],
         "custom_collocations": [tuple(c) for c in preprocessing["custom_collocations"]],
         "fragment_stopwords": set(preprocessing["fragment_stopwords"]),
     }
+    gate = text_gate(preprocessing)
+    if gate is not None:
+        kwargs["text_gate"] = gate
+    return kwargs
 
 
 def split_document_indices(texts, groups, fraction: float, seed: int = 42):

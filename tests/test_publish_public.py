@@ -311,6 +311,33 @@ def test_main_publishes_all_selected_subsets_in_one_batch(monkeypatch):
     assert calls[0][1]["mode"] == "public_projection"
 
 
+def test_main_pins_the_public_parent_before_preparing(monkeypatch):
+    """#64: a publisher landing during preparation must not become the parent."""
+    import sys
+    from types import SimpleNamespace
+    from datasets import Dataset
+    ds = Dataset.from_dict({"o:id": ["1"], "title": ["example"],
+                            "item_is_public": [True], "private_fields": [[]]})
+    public = {"rev": "public-before"}
+
+    def load(*a, **k):
+        public["rev"] = "public-after-other-writer"  # lands mid-build
+        return ds
+
+    def revision(repo_id, **k):
+        return public["rev"] if repo_id == pp.PUBLIC_REPO_ID else "private"
+
+    calls = []
+    monkeypatch.setattr(sys, "argv", ["publish_public.py", "--config", "articles", "-y"])
+    monkeypatch.setattr(pp, "ensure_hf_token", lambda **k: "fake")
+    monkeypatch.setattr(pp, "get_repo_revision", revision)
+    monkeypatch.setattr(pp, "load_dataset", load)
+    monkeypatch.setattr(pp, "push_datasets_verified", lambda prepared, **kwargs:
+                        calls.append(kwargs) or SimpleNamespace(after_revision="after"))
+    pp.main()
+    assert calls[0]["expected_revision"] == "public-before"
+
+
 def test_main_later_invalid_subset_cannot_publish_earlier_subset(monkeypatch):
     import sys
     from datasets import Dataset

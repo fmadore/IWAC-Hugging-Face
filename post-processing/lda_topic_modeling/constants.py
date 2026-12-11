@@ -44,6 +44,14 @@ DOMAIN_STOPWORDS = {
     # noise, and French "scanner" is a legitimate medical term.)
     "camscanner", "scanned",
 
+    # OCR damage in Islam Info issues of 2005-2013 (issue #62): readable text
+    # salted with broken fragments, "do" alone 6,678 times in 88 issues, which
+    # made a topic of its own ("do - cest - fart - lo - oe - qu", periodical
+    # bundle lda-sha256:ab8793cb..., 2026-12-10). Not French words; none
+    # anchors a domain compound (only "do_cotte"). "lo" anchors "lo_angeles"
+    # and is a post-phrase fragment instead.
+    "do", "cest", "oe", "fart", "qu", "pou",
+
     # Corrupted PDF text layer, not Arabic-language content. Three reference
     # items (o:id 5315, 12709 — the same title twice — and 15722) carry
     # thousands of repetitions of an injected Arabic anti-virus notice
@@ -181,6 +189,7 @@ FRAGMENT_STOPWORDS = {
     "el",    # same, Maghrebi spelling — keeps the title "El Hadj" intact
     "wa",    # Arabic conjunction: ahl_sunna_wa_jamaa
     "page",  # "suite page 4" apparatus; keeps page_facebook
+    "lo",    # OCR fragment in Islam Info 2005-2013 (#62); keeps lo_angeles
 
     # Titles, organisations, places of worship
     "grand",          # grand_imam, grand_mosquée, grand_marabout
@@ -480,10 +489,29 @@ LANGUAGE_PRE_PHRASE_EXEMPTIONS: dict[str, frozenset[str]] = {
     "Français": frozenset({"an"}),
 }
 
+# Words stripped before phrase detection for one model language only. English
+# scholarly references quote French sources and cite French titles, and their
+# lemma_nostop keeps French function words (English stopwords do not cover
+# them): "de" 11,594 times in 218 of 258 English documents, and the rarer
+# "d'un"/"d'une" reached the label of an English topic (issue #63, measured
+# 2026-12-10). Only unambiguous French function words: no entry is also an
+# English word ("son", "possible", "certain", "comment" stay). French
+# lemma_nostop already excludes them, so French models are unaffected.
+LANGUAGE_PRE_PHRASE_ADDITIONS: dict[str, frozenset[str]] = {
+    "Anglais": frozenset({
+        "de", "du", "des", "le", "la", "les", "un", "une", "et", "ou", "au", "aux", "à",
+        "en", "dans", "sur", "pour", "par", "avec", "est", "sont", "été", "être", "avoir",
+        "il", "elle", "ils", "elles", "se", "ne", "pas", "qui", "que", "qu", "dont", "ce",
+        "cette", "ces", "leur", "leurs", "nous", "vous", "entre", "comme", "mais", "aussi",
+        "d'un", "d'une", "l'un", "l'une", "c'est", "n'est", "qu'il", "qu'elle",
+    }),
+}
+
 
 def modeling_stopwords(language: str | None) -> set[str]:
     """The pre-phrase stopword set for one model language."""
     shared = set(DOMAIN_STOPWORDS) | LDA_GEO_STOPWORDS | LDA_GENERIC_STOPWORDS
+    shared |= LANGUAGE_PRE_PHRASE_ADDITIONS.get(language or "", frozenset())
     return shared - LANGUAGE_PRE_PHRASE_EXEMPTIONS.get(language or "", frozenset())
 
 # ── Custom collocations ────────────────────────────────────────────
@@ -575,6 +603,12 @@ DEFAULT_TOPIC_TOPK = 3
 # value) down-weights corpus-common words so labels are more distinctive.
 # Pass lambda_relevance=None to get_topic_label for the old pure-probability
 # behavior (--no-relevance-labels on the CLI).
+#
+# Checked against λ=0.8 on press bundle lda-sha256:1e8303ac... (2026-12-10,
+# issue #63): 0.8 moves the Conseil des ministres appointment vocabulary
+# (adopter_décret, mle_*) out of topics 13, 19 and 20, but drops domain terms
+# from labels — cosim (14), zakat and rupture_jeûne (12), cohésion_social
+# (27), groupe_terroriste (26). Domain vocabulary must survive, so 0.6 stays.
 DEFAULT_LAMBDA_RELEVANCE = 0.6
 
 # Multi-seed k-sweep stability (--stability-seeds): 1 = single seed.
@@ -661,6 +695,33 @@ CONFIG_PRESETS: dict[str, dict] = {
         "language": "Français",
         "num_topics": 20,
         "topic_range": (15, 40, 5),
+        # Issue #62. Mastheads, impressums, rubric headers and fixed
+        # epigraphs recur verbatim in most issues of a title and made topics
+        # of their own (topic 15 of bundle lda-sha256:bd68e625... was the
+        # Islam Hebdo masthead). Token 6-grams of lemma_nostop present in at
+        # least 30% of the issues of one title (titles with 10+ issues) are
+        # detected on the training texts, frozen into the bundle and removed
+        # subset-wide before tokenization. Reviewed 2026-12-10 at 50% (347
+        # n-grams) and 30%: every candidate was a masthead, staff or
+        # subscription box, address/price/legal-deposit line, recurring
+        # advertisement, rubric header, fixed epigraph or citation; none was
+        # issue content. 50% left the Islam Info rubric header in a topic.
+        "boilerplate": {"n": 6, "min_share": 0.3, "min_issues": 10, "title_column": "newspaper"},
+        # Issue #62. Damaged OCR (Islam Info 2006-2013 above all) and tabular
+        # name lists formed artefact topics. A 500-token passage of
+        # lemma_nostop whose share of tokens absent from the press vocabulary
+        # (lemma types of 5+ French articles) exceeds 0.20 is dropped before
+        # training and prediction. Measured 2026-12-10 (private revision
+        # 9ca97b26): press passages have a 99th percentile of 0.108 (0.19%
+        # exceed 0.20, in-sample). 0.30 was tried first and left a damaged-OCR
+        # topic ("dos - fa - cl - dune - fai - pnere", 68 Islam Info issues,
+        # median passage share 0.252, 70% of passages above 0.20) while every
+        # thematic topic sat at a median of 0.04-0.09. At 0.20 the gate drops
+        # 8.6% of French periodical passages after boilerplate removal.
+        # French only: the score is keyed to French press vocabulary.
+        "passage_gate": {"passage_words": 500, "max_oov_share": 0.20,
+                         "vocabulary_subset": "articles", "vocabulary_language": "Français",
+                         "vocabulary_min_docs": 5},
     },
     "references": {
         # Scholarly texts, one model per language.
@@ -686,6 +747,20 @@ CONFIG_PRESETS: dict[str, dict] = {
         # C_v 0.478 -> 0.520, stability 0.359 -> 0.320 (the uncapped figure
         # is inflated by book topics, which every seed recovers).
         "max_chunks_per_doc": 16,
+        # Issue #63. A row whose text disagrees with its catalogued language
+        # (function-word counts on lemma_text) is neither trained on nor
+        # assigned a topic: one French text catalogued English put "d'un" in
+        # an English label. Reported, not routed.
+        "language_guard": True,
+        # Issue #63. Editions of one work (an article and its chapter
+        # version; an edited volume beside its chapters) would each count as
+        # an independent document, and with ~140 English documents one
+        # duplicated text can make a topic. A document is left out of
+        # training when documents already kept cover half its distinct
+        # 5-grams verbatim (prediction still assigns it). Measured
+        # 2026-12-10: linked pairs sit at 0.54-1.00 containment, distinct
+        # works by one author at 0.47 and below.
+        "edition_dedup": {"n": 5, "min_containment": 0.5},
         "language": "Français",
         "num_topics": 16,
         "topic_range": (12, 32, 4),

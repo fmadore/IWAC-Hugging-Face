@@ -46,19 +46,21 @@ from iwac_common.field_mappers import (
     visibility_metadata,
     extract_added_date,
     get_display_titles,
+    get_external_ids,
     get_literal_values,
     get_value,
     get_value_by_language,
     parse_coordinates,
     parse_pub_date,
 )
-from iwac_common.upload_runner import UploadSpec, run_upload
+from iwac_common.upload_runner import HUB_INPUT_REVISION_ATTR, UploadSpec, run_upload
 from iwac_common.hub import (
     ConcurrentHubWriteError,
     HubBaselineUnavailableError,
     get_repo_revision,
     load_hub_columns,
 )
+from iwac_common.schema import EXTERNAL_ID_COLUMNS
 from iwac_common.write_policy import PublicationPolicyError, strict_public_flag
 
 logger = logging.getLogger("upload")
@@ -132,6 +134,8 @@ async def map_index_item(item: Dict[str, Any], api: OmekaApiClient) -> Dict[str,
         # Literals only, where the content subsets use get_value (which also
         # admits linked and URI values); unifying would change values.
         "identifier": get_literal_values(item, "dcterms:identifier"),
+        # The URIs it drops: bare Wikidata, ORCID and OpenAlex ids.
+        **get_external_ids(item, EXTERNAL_ID_COLUMNS["index"]),
         "added_date": extract_added_date(item),  # Date when item was added to Omeka
         "iwac_url": item_page_url(item["o:id"]),
         "thumbnail": thumbnail_url,
@@ -401,7 +405,8 @@ def calculate_frequency_stats(
 
 
 async def load_reference_datasets(
-    token: Optional[str], repo: str, *, console: Optional[Console] = None
+    token: Optional[str], repo: str, *, console: Optional[Console] = None,
+    revision_out: Optional[Dict[str, str]] = None,
 ) -> Dict[str, pd.DataFrame]:
     """Load every mandatory input from one stable Hub revision.
 
@@ -413,7 +418,8 @@ async def load_reference_datasets(
     a few MB instead of every subset's full text and embeddings, which the old
     force-redownload of four complete configs cost on every index upload.
 
-    Returns one frame per key of :data:`FREQUENCY_SOURCE_FIELDS`.
+    Returns one frame per key of :data:`FREQUENCY_SOURCE_FIELDS`;
+    ``revision_out["revision"]`` receives the revision they were read at.
     """
     before = get_repo_revision(repo, token=token)
 
@@ -453,6 +459,8 @@ async def load_reference_datasets(
             f"{repo} changed from {before} to {after} while index inputs were loading; "
             "refusing mixed-revision frequency statistics."
         )
+    if revision_out is not None:
+        revision_out["revision"] = before
     return dict(zip(names, frames))
 
 
@@ -489,9 +497,14 @@ async def _attach_frequency_stats(
     content subset in FREQUENCY_SOURCE_FIELDS, joined on authority ``o:id``
     (title fallback, see :func:`make_authority_resolver`). Runs after mapping,
     before the Hub merge."""
-    frames = await load_reference_datasets(token, repo, console=api.console)
+    revision: Dict[str, str] = {}
+    frames = await load_reference_datasets(token, repo, console=api.console, revision_out=revision)
     api.console.print("[blue]→[/blue] Attaching frequency statistics to index records...")
-    return attach_frequency_stats(new_df, frames)
+    new_df = attach_frequency_stats(new_df, frames)
+    # The push must be parented on the revision the aggregates describe (#64):
+    # a content write landing before the merge then conflicts, not ships stale.
+    new_df.attrs[HUB_INPUT_REVISION_ATTR] = revision["revision"]
+    return new_df
 
 
 SPEC = UploadSpec(

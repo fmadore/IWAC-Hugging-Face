@@ -104,6 +104,50 @@ def test_a_giant_thematic_component_still_splits_into_families():
     assert split["pairs_excluded_straddling"] == int((sides == -1).sum())
 
 
+def test_production_mix_restores_the_negatives_the_split_discards():
+    """#65: straddling pairs are all negatives, so held-out-half precision is
+    optimistic; the reweighted production mix is not."""
+    rows = []
+    for family in range(40):  # reprint pairs, all above the cutoff
+        rows.append({"id_a": f"f{family}a", "id_b": f"f{family}b",
+                     "cosine": 0.99, "lexical_jaccard": 0.9})
+    for i in range(400):  # high-cosine thematic neighbours, no lexical overlap
+        rows.append({"id_a": f"n{i}", "id_b": f"n{(i + 1) % 400}",
+                     "cosine": 0.99 if i % 4 == 0 else 0.85, "lexical_jaccard": 0.0})
+    pairs = pd.DataFrame(rows)
+    chosen, held_out, table, split = calibrate(pairs, target_precision=0.25, n_boot=50)
+    result = held_out[chosen["near_duplicate"]]
+    overall = table.set_index("threshold").loc[chosen["near_duplicate"], "precision"]
+    mix = result["production_mix"]
+    assert split["pairs_excluded_straddling"] > 0
+    assert split["unseen_pair_retention"]["positive"]["retention"] == pytest.approx(0.5, abs=0.05)
+    assert result["precision"] > overall  # the bias the issue describes
+    assert mix["precision"] == pytest.approx(overall, abs=0.05)
+    assert mix["recall"] == pytest.approx(result["recall"])
+    assert result["all_candidate_pairs_in_sample"]["precision"] == pytest.approx(overall)
+
+
+def test_cutoff_is_chosen_on_the_production_class_mix():
+    """#65: the calibration half also lacks the straddling negatives; choosing
+    on its raw precision picks a cutoff too low for production."""
+    rows = [{"id_a": f"f{f}a", "id_b": f"f{f}b", "cosine": 0.99, "lexical_jaccard": 0.9}
+            for f in range(60)]
+    for i in range(600):  # a tier of thematic neighbours just under the reprints
+        cosine = 0.99 if i % 30 == 0 else (0.97 if i % 6 == 0 else 0.85)
+        rows.append({"id_a": f"n{i}", "id_b": f"n{(i + 1) % 600}",
+                     "cosine": cosine, "lexical_jaccard": 0.0})
+    pairs = pd.DataFrame(rows)
+    label = pairs["lexical_jaccard"] >= 0.45
+    fit = family_halves(pairs, label, seed=42)["side"] == 0
+    raw = choose(curve(pairs[fit], label[fit]), target_recall=0.98, target_precision=0.5)
+    assert raw["near_duplicate"] <= 0.97  # admits the 0.97 tier
+    assert curve(pairs, label, grid=[0.97]).loc[0, "precision"] < 0.5  # wrongly, in production
+    chosen, held_out, _, split = calibrate(pairs, target_precision=0.5, n_boot=0)
+    assert chosen["near_duplicate"] > 0.97
+    assert held_out[chosen["near_duplicate"]]["production_mix"]["precision"] >= 0.5
+    assert "production mix" in split["choice"]
+
+
 def test_component_bootstrap_requires_enough_components():
     pairs = pd.DataFrame({"id_a": ["1", "3"], "id_b": ["2", "4"], "cosine": [0.99, 0.99],
                           "lexical_jaccard": [0.9, 0.9]})

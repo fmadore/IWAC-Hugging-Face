@@ -321,6 +321,13 @@ class TestMergeSteps:
             merge_with_hub_dataset(_new(2), "repo", "articles",
                                    preserve_fields_by_id={"1": {"thumbnail"}})
 
+    def test_failed_mapper_with_an_empty_baseline_aborts(self, hub):
+        """#64: a first upload must not silently omit rows whose mapper failed."""
+        hub(pd.DataFrame({"o:id": pd.Series([], dtype=str), "title": pd.Series([], dtype=str)}))
+        with pytest.raises(HubBaselineUnavailableError, match="absent from the Hub"):
+            merge_with_hub_dataset(_new(2), "repo", "articles",
+                                   preserve_existing_ids=["3"])
+
     def test_empty_baseline_without_failures_still_initializes(self, hub):
         hub(pd.DataFrame({"o:id": pd.Series([], dtype=str), "title": pd.Series([], dtype=str)}))
         out = merge_with_hub_dataset(_new(2), "repo", "articles", preserve_fields_by_id={})
@@ -459,6 +466,22 @@ class TestStaleDerivedValues:
         assert stale == {"OCR": {"ids": ["2"], "derived": ["embedding_OCR", "lemma_text"]}}
         # Default invalidates stale output.
         assert pd.isna(out.set_index("o:id").loc["2", "lemma_text"])
+
+    def test_unwrapped_line_end_hyphen_is_a_change(self, hub):
+        """#64: "organi-\\nsation" lemmatises as one word, "organi- sation" not."""
+        hub(pd.DataFrame({
+            "o:id": ["1", "2"],
+            "OCR": ["une organi-\nsation", "une organi-\n  sation"],
+            "lemma_text": ["organisation", "organisation"],
+        }))
+        stale = {}
+        merge_with_hub_dataset(
+            pd.DataFrame({"o:id": ["1", "2"],
+                          "OCR": ["une organi- sation", "une organi-\r\nsation"]}),
+            "repo", "articles", derived_from=self.DERIVED, stale_out=stale,
+        )
+        # 1 lost its line break; 2 only changed the whitespace around it.
+        assert stale == {"OCR": {"ids": ["1"], "derived": ["lemma_text"]}}
 
     def test_invalidation_clears_only_the_changed_rows(self, hub):
         hub(self._existing())

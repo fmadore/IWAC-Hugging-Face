@@ -108,11 +108,17 @@ from iwac_pipeline.processing.lda_topic_modeling.modeling import (  # type: igno
     tokenize_for_prediction,
     HOLDOUT_METRIC_NOTE,
 )
+from iwac_pipeline.processing.lda_topic_modeling.gates import (  # noqa: E402
+    detect_boilerplate, edition_duplicates, language_mismatch, reference_vocabulary,
+    text_gate_settings,
+)
 from iwac_pipeline.processing.lda_topic_modeling.artifacts import (  # noqa: E402
     chunk_weighting, frozen_preprocessing, load_preprocessing, prediction_tokenizer_kwargs,
+    text_gate,
     publish_bundle, resolve_bundle, split_document_indices, digest_file, text_fingerprint,
     preprocessing_fingerprint, effective_model_identity,
 )
+from iwac_common.hub import load_hub_columns  # noqa: E402
 from iwac_common.paths import workspace_root  # noqa: E402
 
 # Same .env resolution as every other stage (honours IWAC_ENV_FILE).
@@ -273,6 +279,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Sweep: fraction of independent document groups held out to report per-k held-out "
              "log-perplexity bound (not document-completion; report-only). 0 = off",
     )
+    p.add_argument("--lambda-relevance", type=float, default=None,
+                   help="Label relevance weight λ (fit only; default: the preset's, else "
+                        f"{DEFAULT_LAMBDA_RELEVANCE}). 1.0 = pure top probability.")
     p.add_argument("--holdout-group-column", default="o:id",
                    help="Source-document unit: kept together during evaluation (exact duplicates also "
                         "stay together) and counted once for dictionary and compound document frequency")
@@ -452,8 +461,10 @@ class RunSettings:
     range_step: int
     lambda_relevance: float | None
     min_predict_tokens: int
-    # Reviewed topic-model exclusions {o:id: reason}, from current code.
+    # Reviewed topic-model exclusions {o:id: reason}, from current code, plus
+    # rows the language guard leaves out on this run (also in guard_exclusions).
     exclusions: dict = field(default_factory=dict)
+    guard_exclusions: dict = field(default_factory=dict)
     model_id: str | None = None
     saved_preprocessing: dict | None = None
     saved_params: dict | None = None
@@ -468,6 +479,9 @@ class TrainingDocuments:
     texts: list[str]
     ids: list[str]
     groups: list[Any]
+    titles: list[Any] = field(default_factory=list)
+    # {dropped o:id: [o:ids covering it]} left out as editions (issue #63).
+    edition_duplicates: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -556,7 +570,9 @@ def resolve_settings(args, config_name: str, mode: str, logger) -> RunSettings:
         range_end=args.topic_range_end if args.topic_range_end is not None else (p_range[1] if p_range else DEFAULT_TOPIC_RANGE_END),
         range_step=args.topic_range_step if args.topic_range_step is not None else (p_range[2] if p_range else DEFAULT_TOPIC_RANGE_STEP),
         # LDAvis-style relevance weight for labels (None = pure probability).
-        lambda_relevance=None if args.no_relevance_labels else DEFAULT_LAMBDA_RELEVANCE,
+        lambda_relevance=None if args.no_relevance_labels else (
+            args.lambda_relevance if args.lambda_relevance is not None
+            else preset.get("lambda_relevance", DEFAULT_LAMBDA_RELEVANCE)),
         min_predict_tokens=args.min_predict_tokens if args.min_predict_tokens is not None else args.min_train_tokens,
         exclusions=topic_model_exclusions(config_name),
     )
@@ -580,6 +596,8 @@ def _apply_frozen_settings(settings: RunSettings, args) -> None:
         raise ValueError("--chunk-words does not match the trained model")
     if args.max_chunks_per_doc is not None:
         raise ValueError("--max-chunks-per-doc is a training setting; predict uses the model's own")
+    if args.lambda_relevance is not None:
+        raise ValueError("--lambda-relevance is a fit setting; predict uses the bundle's frozen labels")
     if args.no_relevance_labels and saved_params.get("lda", {}).get("label_lambda_relevance") is not None:
         raise ValueError("Predict mode uses frozen labels; refit to change label settings")
     settings.model_dir = model_dir
@@ -693,12 +711,18 @@ def select_training_documents(ds, args, settings: RunSettings, logger) -> Traini
         raise ValueError(f"Missing holdout group column: {group_col}")
     if "o:id" not in ds.column_names:
         raise ValueError("Training requires an 'o:id' column")
-    columns = list(dict.fromkeys(c for c in ("o:id", group_col, "language", TEXT_COLUMN) if c in ds.column_names))
+    title_col = (settings.preset.get("boilerplate") or {}).get("title_column")
+    if title_col and title_col not in ds.column_names:
+        raise ValueError(f"Boilerplate detection needs the '{title_col}' column")
+    columns = list(dict.fromkeys(
+        c for c in ("o:id", group_col, "language", TEXT_COLUMN, title_col) if c and c in ds.column_names))
     view = ds.select_columns(columns)
     languages = view["language"] if "language" in columns else [None] * len(view)
-    texts, ids, groups = [], [], []
+    row_titles = view[title_col] if title_col else [None] * len(view)
+    texts, ids, groups, titles = [], [], [], []
     excluded = 0
-    for text, lang, oid, group in zip(view[TEXT_COLUMN], languages, view["o:id"], view[group_col]):
+    for text, lang, oid, group, title in zip(view[TEXT_COLUMN], languages, view["o:id"], view[group_col],
+                                              row_titles):
         unknown = not str(lang or "").strip()
         if not (lang == language or (args.include_unknown_language and unknown)):
             continue
@@ -711,18 +735,87 @@ def select_training_documents(ds, args, settings: RunSettings, logger) -> Traini
         texts.append(str(text))
         ids.append(str(oid))
         groups.append(group)
+        titles.append(title)
     logger.info(f"{language} docs for training: {len(texts)}")
     if excluded:
-        logger.info(f"Left out by the topic-model exclusion registry: {excluded}")
+        logger.info(f"Left out by the topic-model exclusion registry and language guard: {excluded}")
     if args.max_documents and len(texts) > args.max_documents:
         logger.info(f"Limiting to {args.max_documents} docs")
-        texts, ids, groups = (texts[: args.max_documents], ids[: args.max_documents],
-                              groups[: args.max_documents])
+        texts, ids, groups, titles = (texts[: args.max_documents], ids[: args.max_documents],
+                                      groups[: args.max_documents], titles[: args.max_documents])
+    duplicates: dict = {}
+    dedup = settings.preset.get("edition_dedup")
+    if dedup:
+        duplicates = edition_duplicates(ids, texts, n=dedup.get("n", 5),
+                                        min_containment=dedup.get("min_containment", 0.5))
+        if duplicates:
+            keep = [i for i, oid in enumerate(ids) if oid not in duplicates]
+            texts, ids, groups, titles = ([seq[i] for i in keep] for seq in (texts, ids, groups, titles))
+            logger.info(f"Editions left out of training (text already present verbatim): {len(duplicates)}")
+            for oid, cover in duplicates.items():
+                logger.info(f"  {oid} covered by {', '.join(cover)}")
     if not texts:
         raise ValueError("No eligible training documents")
     if any(g is None or not str(g).strip() for g in groups):
         raise ValueError("Holdout group values must be nonblank")
-    return TrainingDocuments(texts, ids, groups)
+    return TrainingDocuments(texts, ids, groups, titles, duplicates)
+
+
+def language_guard_exclusions(ds, settings: RunSettings, logger) -> dict:
+    """Rows of this model's language whose text reads as another (issue #63)."""
+    if not settings.preset.get("language_guard"):
+        return {}
+    if "lemma_text" not in ds.column_names or "language" not in ds.column_names:
+        logger.warning("Language guard needs 'lemma_text' and 'language'; skipped.")
+        return {}
+    view = ds.select_columns(["o:id", "language", "lemma_text"])
+    flagged = {
+        str(oid): f"language guard: text does not read as {settings.language}, its catalogued language"
+        for oid, lang, text in zip(view["o:id"], view["language"], view["lemma_text"])
+        if lang == settings.language and language_mismatch(text, settings.language)
+    }
+    if flagged:
+        logger.warning(f"Language guard: {len(flagged)} row(s) catalogued {settings.language} read as "
+                       f"another language; no topic, fix the language in Omeka: {sorted(flagged)}")
+    return flagged
+
+
+def build_text_gates(args, settings: RunSettings, docs: TrainingDocuments, source_revision,
+                     token, logger) -> dict:
+    """Frozen boilerplate n-grams and passage-gate vocabulary (issue #62)."""
+    preset = settings.preset
+    kwargs: dict = {}
+    bp = preset.get("boilerplate")
+    if bp:
+        found = detect_boilerplate(docs.texts, docs.titles, n=bp.get("n", 6),
+                                   min_share=bp.get("min_share", 0.5),
+                                   min_issues=bp.get("min_issues", 10))
+        kwargs.update(boilerplate=found, boilerplate_n=bp.get("n", 6),
+                      boilerplate_min_share=bp.get("min_share", 0.5),
+                      boilerplate_min_issues=bp.get("min_issues", 10))
+        logger.info(f"Boilerplate n-grams frozen: {sum(len(v) for v in found.values())} "
+                    f"from {len(found)} titles")
+        for title, grams in found.items():
+            logger.info(f"  {title}: {len(grams)} e.g. {' '.join(grams[0])!r}")
+    pg = preset.get("passage_gate")
+    if pg:
+        subset = pg.get("vocabulary_subset", "articles")
+        frame = load_hub_columns(settings.repo_id, subset, revision=source_revision,
+                                 columns=["language", TEXT_COLUMN], token=token)
+        wanted = pg.get("vocabulary_language", "Français")
+        texts = [t for t, lang in zip(frame[TEXT_COLUMN], frame["language"])
+                 if wanted in str(lang or "").split("|") and isinstance(t, str) and t.strip()]
+        min_docs = pg.get("vocabulary_min_docs", 5)
+        vocabulary = reference_vocabulary(texts, min_docs=min_docs)
+        kwargs.update(vocabulary=vocabulary, passage_words=pg.get("passage_words", 500),
+                      max_oov_share=pg["max_oov_share"],
+                      vocabulary_source={"repo_id": settings.repo_id, "subset": subset,
+                                         "revision": source_revision, "column": TEXT_COLUMN,
+                                         "language": wanted, "min_docs": min_docs,
+                                         "documents": len(texts)})
+        logger.info(f"Passage gate: {len(vocabulary)} reference types from {len(texts)} {subset} "
+                    f"texts; passages above {pg['max_oov_share']:.0%} out-of-vocabulary are dropped")
+    return text_gate_settings(**kwargs) if kwargs else {}
 
 
 # ── Sweep (diagnostic) ──────────────────────────────────────────────
@@ -804,6 +897,15 @@ def write_sweep_report(args, settings: RunSettings, sweep: SweepOutcome, preproc
 # ── Fit / load ──────────────────────────────────────────────────────
 
 
+def tokenizer_gate_stats(preprocessing, texts) -> dict:
+    """What the frozen text gate removes from *texts* (counts only)."""
+    gate = text_gate(preprocessing)
+    if gate is None:
+        return {}
+    emptied = sum(1 for t in texts if t and not gate(t).strip())
+    return {**dict(gate.stats), "documents": len(texts), "documents_emptied": emptied}
+
+
 def fit_and_publish(args, settings: RunSettings, docs: TrainingDocuments, preprocessing,
                     stopwords, sweep: SweepOutcome | None, source_revision, logger) -> LoadedModel:
     """Production fit on all eligible documents, sealed as an immutable bundle."""
@@ -862,7 +964,12 @@ def fit_and_publish(args, settings: RunSettings, docs: TrainingDocuments, prepro
             "training_document_ids": docs.ids,
             "include_unknown_language": args.include_unknown_language,
             "topic_model_exclusions": dict(sorted(settings.exclusions.items())),
+            "language_guard_exclusions": dict(sorted(settings.guard_exclusions.items())),
+            "edition_duplicates": docs.edition_duplicates,
         }
+        gate = tokenizer_gate_stats(preprocessing, docs.texts)
+        if gate:
+            extra_info["text_gate_training_stats"] = gate
         if sweep is not None:
             extra_info["topic_optimization"] = {
                 **_sweep_record(args, settings, sweep),
@@ -975,6 +1082,7 @@ def predict_dataset(ds, args, settings: RunSettings, model: LoadedModel, logger)
             min_vocab_tokens=settings.min_predict_tokens,
             evidence_col=EVIDENCE_COL,
             excluded_ids=frozenset(settings.exclusions),
+            text_gate=text_gate(preprocessing),
         ),
         batched=True,
         batch_size=args.batch_size,
@@ -1169,15 +1277,19 @@ def main() -> int:
     if not settings.sweep_only and not confirm_overwrite(ds, args, logger):
         return 0
 
+    settings.guard_exclusions = language_guard_exclusions(ds, settings, logger)
+    settings.exclusions = {**settings.guard_exclusions, **settings.exclusions}
+
     if mode == "fit":
         stopwords = build_stopwords(args, settings.language, logger)
+        docs = select_training_documents(ds, args, settings, logger)
         preprocessing = frozen_preprocessing(
             stopwords, settings.language, settings.chunk_words, settings.max_chunks_per_doc,
             phrase_min_docs=settings.phrase_min_docs,
             # New fits weight chunks by in-vocabulary tokens (issue #43).
             chunk_weighting="in_vocabulary_tokens",
+            text_gates=build_text_gates(args, settings, docs, source_revision, token, logger),
         )
-        docs = select_training_documents(ds, args, settings, logger)
         sweep = None
         if settings.sweep:
             sweep = run_topic_sweep(args, settings, docs, preprocessing, logger)

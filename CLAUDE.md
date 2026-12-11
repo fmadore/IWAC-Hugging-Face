@@ -74,8 +74,11 @@ it permanently. So the order is fixed:
    `OCR` / `lemma_text` / `lemma_nostop`, and that no `related_articles` entry
    names an unpublished id. The `publish_public.py` guards cover what gets
    *written* and say nothing about what is already *there*. Last verified clean
-   on 2026-08-05 (14,797 rows, 5,914 source-private, none leaking) — before the
-   October 2026 projection rework, so re-verify before any mint.
+   on 2026-12-11 at public revision `57da8526` (after the projection rework):
+   none of the 9,169 / 203 / 1,234 / 1,716 / 3 text-private rows of articles,
+   publications, references, audiovisual and documents carries text, and no
+   `related_articles` entry names an unpublished id. Re-verify after any later
+   publication before minting.
 2. Only then mint, and only on `fmadore/islam-west-africa-collection`.
 
 `publish_public.py --squash` refuses any repo carrying a `doi:` tag (or whose
@@ -208,8 +211,10 @@ from a per-pair split that leaked reprint families across halves; the
 calibration now splits by lexical reprint family into item-disjoint halves
 (the whole neighbour graph is one component, so splitting on it held nothing
 out); do not quote the old recall/precision. Its first run (2026-11-25)
-confirmed 0.91 and chose 0.965 for the near-duplicate cutoff; 0.97 was kept
-(see `docs/research-validation.md` for the held-out figures and why). The image resize must stay the Pillow path in
+chose 0.965 for the near-duplicate cutoff, but from halves stripped of the
+cross-half pairs, all negatives; choosing and reporting on the production class
+mix (2026-12-09, same data) confirms both 0.91 and 0.97 (0.934 operating
+precision, 0.664 recall; see `docs/research-validation.md`). The image resize must stay the Pillow path in
 `image_patches`: transformers.js resizes differently (cosine down to 0.92
 against the reference). Consumers embed queries as
 `task: search result | query: {q}` (`_gemma_encoder.QUERY_PREFIX`). On a CPU a

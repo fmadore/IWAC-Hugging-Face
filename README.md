@@ -47,7 +47,9 @@ Seven subsets, each mapped from one or more Omeka S resource classes:
 
 Content subsets join to `index` authority records, which is what makes entity-level analysis possible across the corpus. Join on the `*_ids` columns (`subject_ids`, `spatial_ids`, `author_ids`, `newspaper_ids`, `creator_ids`, `publisher_ids`, `editor_ids`) against `index.o:id`: they carry the linked authorities' Omeka ids, so homonyms stay apart and a renamed authority still matches. The label columns beside them hold display titles, pipe-joined.
 
-A few columns exist to save every consumer from re-parsing the same strings: `pub_year` and `pub_date_precision` (`day`, `month`, `year`, `range`, `other`) beside the verbatim `pub_date`; `latitude`/`longitude` beside the `"lat, lng"` coordinate string on `index` and `images`; and `abstract_en` on `references`, the English literal that used to be pipe-joined into `abstract`.
+A few columns exist to save every consumer from re-parsing the same strings: `pub_year` and `pub_date_precision` (`day`, `month`, `year`, `range`, `other`) beside the verbatim `pub_date`; `latitude`/`longitude` beside the `"lat, lng"` coordinate string on `index` and `images`; and `abstract_en` on `references`, the English literal that used to be pipe-joined into `abstract`. When a reference has abstracts in several languages, `abstract` holds the one tagged in the item's own language (its first `language`).
+
+`references` and `index` also carry the external identifiers that Omeka keeps as URIs in `dcterms:identifier`, as bare ids pipe-joined like the other multi-valued columns: `wikidata` (`Q…`) and `openalex` (`W…` for works, `A…` for persons, sometimes several) on both, and `orcid` on `index`. They are recognised by URI host, so `identifier` itself is unchanged. They appear with each subset's first upload after December 2026.
 
 ```python
 from datasets import load_dataset

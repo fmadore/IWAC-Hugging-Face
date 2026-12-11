@@ -231,3 +231,85 @@ def test_private_fields_name_only_the_subsets_own_columns():
     }, "articles")
     # "Titre" is index's title column, "creator" audiovisual's author column.
     assert set(metadata["private_fields"]) == {"title", "author", "author_ids"}
+
+
+class TestExternalIds:
+    """Issue #68: Wikidata / ORCID / OpenAlex ids from dcterms:identifier."""
+
+    @staticmethod
+    def _uri(uri, public=True):
+        return {"type": "uri", "@id": uri, "is_public": public}
+
+    @pytest.mark.parametrize(
+        "uri, expected",
+        [
+            ("https://www.wikidata.org/wiki/Q113626119", ("wikidata", "Q113626119")),
+            ("http://www.wikidata.org/entity/q42", ("wikidata", "Q42")),
+            ("https://orcid.org/0000-0002-1825-009X", ("orcid", "0000-0002-1825-009X")),
+            ("https://openalex.org/W2567101835", ("openalex", "W2567101835")),
+            ("https://api.openalex.org/authors/a5000010243/", ("openalex", "A5000010243")),
+            # Known host, no id: the scheme's, but nothing to export.
+            ("https://www.wikidata.org/wiki/Special:Search", ("wikidata", None)),
+            ("https://orcid.org/0000-0002", ("orcid", None)),
+            # Parsed by host, not by the id's shape.
+            ("https://example.org/Q42", None),
+            ("https://notwikidata.org/wiki/Q42", None),
+            ("iwac-reference-0001", None),
+            ("", None),
+        ],
+    )
+    def test_classify(self, uri, expected):
+        from iwac_common.field_mappers import classify_external_id
+
+        assert classify_external_id(uri) == expected
+
+    def test_get_external_ids(self, caplog):
+        from iwac_common.field_mappers import get_external_ids
+
+        item = {"o:id": 9, "dcterms:identifier": [
+            {"@value": "iwac-index-0001"},
+            self._uri("https://www.wikidata.org/wiki/Q1"),
+            self._uri("https://openalex.org/A2"),
+            self._uri("https://openalex.org/A3"),
+            self._uri("https://openalex.org/A2"),  # duplicate
+            {"@value": "https://orcid.org/0000-0003-0959-2092"},  # URL as literal
+            self._uri("https://www.wikidata.org/wiki/Special:Search"),
+        ]}
+        with caplog.at_level("WARNING"):
+            ids = get_external_ids(item)
+        assert ids == {"wikidata": "Q1", "orcid": "0000-0003-0959-2092",
+                       "openalex": "A2|A3"}
+        assert "Special:Search" in caplog.text
+        assert get_external_ids({}, ("wikidata",)) == {"wikidata": ""}
+
+    def test_privacy_is_decided_per_value(self):
+        from iwac_common.field_mappers import visibility_metadata
+
+        item = {"o:is_public": True, "dcterms:identifier": [
+            {"@value": "iwac-index-0001", "is_public": True},
+            self._uri("https://www.wikidata.org/wiki/Q1"),
+            self._uri("https://orcid.org/0000-0003-0959-2092", public=False),
+            {"type": "uri", "@id": "https://openalex.org/A2"},  # no flag: private
+        ]}
+        private = set(visibility_metadata(item, "index")["private_fields"])
+        # identifier keeps the property-level rule; wikidata stays public.
+        assert private == {"identifier", "orcid", "openalex"}
+
+    def test_public_ids_leave_every_column_public(self):
+        from iwac_common.field_mappers import visibility_metadata
+
+        item = {"o:is_public": True, "dcterms:identifier": [
+            {"@value": "iwac-reference-0001", "is_public": True},
+            self._uri("https://www.wikidata.org/wiki/Q1"),
+            self._uri("https://openalex.org/W2"),
+        ]}
+        assert visibility_metadata(item, "references")["private_fields"] == []
+
+    def test_columns_outside_the_subset_are_not_flagged(self):
+        from iwac_common.field_mappers import visibility_metadata
+
+        item = {"o:is_public": True, "dcterms:identifier": [
+            self._uri("https://orcid.org/0000-0003-0959-2092", public=False),
+        ]}
+        # references carries no orcid column; only identifier is restricted.
+        assert visibility_metadata(item, "references")["private_fields"] == ["identifier"]
