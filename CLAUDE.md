@@ -74,8 +74,11 @@ it permanently. So the order is fixed:
    `OCR` / `lemma_text` / `lemma_nostop`, and that no `related_articles` entry
    names an unpublished id. The `publish_public.py` guards cover what gets
    *written* and say nothing about what is already *there*. Last verified clean
-   on 2026-08-05 (14,797 rows, 5,914 source-private, none leaking) — before the
-   October 2026 projection rework, so re-verify before any mint.
+   on 2026-12-11 at public revision `57da8526` (after the projection rework):
+   none of the 9,169 / 203 / 1,234 / 1,716 / 3 text-private rows of articles,
+   publications, references, audiovisual and documents carries text, and no
+   `related_articles` entry names an unpublished id. Re-verify after any later
+   publication before minting.
 2. Only then mint, and only on `fmadore/islam-west-africa-collection`.
 
 `publish_public.py --squash` refuses any repo carrying a `doi:` tag (or whose
