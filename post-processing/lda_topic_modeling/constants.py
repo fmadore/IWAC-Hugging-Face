@@ -718,6 +718,16 @@ CONFIG_PRESETS: dict[str, dict] = {
         # median passage share 0.252, 70% of passages above 0.20) while every
         # thematic topic sat at a median of 0.04-0.09. At 0.20 the gate drops
         # 8.6% of French periodical passages after boilerplate removal.
+        # Re-calibrated 2026-12-14 (issue #74, private revision 119b2955)
+        # after the 84 damaged issues were re-OCR'd: their passages fell from
+        # a median of 0.260 (71% above 0.20) to 0.056 (6.4%), and the gate
+        # now drops 2.1% of periodical passages at 0.20, 0.5% at 0.30.
+        # Neither threshold leaves an OCR-noise topic, but at 0.30 the
+        # passages that remain high are Hajj pilgrim name lists (Islam Info
+        # hors-série 25285, 25290, 25288; #107 23717; mostly 0.20-0.35) and
+        # they formed a name-list topic ("kone - coulibaly - ouattara -
+        # traore - pelerin - toure"). 0.20 stays: it now acts as the
+        # name-list filter for issues outside TOPIC_MODEL_EXCLUSIONS.
         # French only: the score is keyed to French press vocabulary.
         "passage_gate": {"passage_words": 500, "max_oov_share": 0.20,
                          "vocabulary_subset": "articles", "vocabulary_language": "Français",

@@ -147,6 +147,22 @@ of 0.108 (in-sample). A first fit at 0.30 still produced a damaged-OCR topic
 at 0.04–0.09); 0.20 drops 8.6 % of French periodical passages after boilerplate
 removal and 0.19 % of press passages.
 
+Re-calibration (2026-12-14, private revision `119b2955`, #74), after the 84
+damaged issues (79 *Islam Info*, 2 *Islam Hebdo*, 2 *An-Nasr Vendredi*,
+1 *L'Appel*) were re-OCR'd. Scored with the frozen vocabulary and boilerplate
+list of the previous bundle, the 79 that enter French training fell from a
+median passage share of 0.260 (70.7 % of passages above 0.20, 33.7 % above
+0.30) to 0.056 (6.4 % and 2.8 %), in line with the rest of the subset (0.062).
+The gate now drops 2.1 % of periodical passages at 0.20 (284 of 13,791) and
+0.5 % at 0.30 (67). Fits at both thresholds left no OCR-noise topic, but at
+0.30 the passages still above 0.20 formed a name-list topic (`kone - coulibaly
+- ouattara - traore - pelerin - toure`) anchored by Hajj pilgrim lists in issues
+the exclusion registry does not cover (*Islam Info* hors-série 25285, 25290 and
+25288, issue #107 23717), whose list passages score 0.20–0.35. The threshold
+therefore stays at 0.20; it now works mainly as a name-list filter rather than
+an OCR-damage filter. The periodical bundle was re-fitted at 0.20 on that
+revision (`lda-sha256:e360a804…`).
+
 ## Label relevance
 
 `--lambda-relevance` (fit only) or a preset's `lambda_relevance` sets λ for the
