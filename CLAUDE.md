@@ -74,10 +74,11 @@ it permanently. So the order is fixed:
    `OCR` / `lemma_text` / `lemma_nostop`, and that no `related_articles` entry
    names an unpublished id. The `publish_public.py` guards cover what gets
    *written* and say nothing about what is already *there*. Last verified clean
-   on 2026-12-11 at public revision `57da8526` (after the projection rework):
-   none of the 9,169 / 203 / 1,234 / 1,716 / 3 text-private rows of articles,
-   publications, references, audiovisual and documents carries text, and no
-   `related_articles` entry names an unpublished id. Re-verify after any later
+   on 2026-12-14 at public revision `59241d0d` (after the re-OCR'd
+   `publications` were published, #74): none of the 9,169 / 203 / 1,234 /
+   1,716 / 3 text-private rows of articles, publications, references,
+   audiovisual and documents carries text, and none of the 166,680
+   `related_articles` entries names an unpublished id. Re-verify after any later
    publication before minting.
 2. Only then mint, and only on `fmadore/islam-west-africa-collection`.
 
