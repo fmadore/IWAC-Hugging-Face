@@ -51,6 +51,11 @@ DOMAIN_STOPWORDS = {
     # anchors a domain compound (only "do_cotte"). "lo" anchors "lo_angeles"
     # and is a post-phrase fragment instead.
     "do", "cest", "oe", "fart", "qu", "pou",
+    # "cette" read as "oette" (c/o confusion), 80 Islam Info issues still
+    # after the 2026-12 re-OCR (issue #74); in the label of periodical
+    # bundle lda-sha256:e360a804... ("haroun - sanogo_abou_amirat - mahoulid
+    # - oette - page_islam_info - al_bayane"). Not a word; no compounds.
+    "oette",
 
     # Corrupted PDF text layer, not Arabic-language content. Three reference
     # items (o:id 5315, 12709 — the same title twice — and 15722) carry
@@ -237,6 +242,19 @@ FRAGMENT_STOPWORDS = {
 # the middle of a string.
 JUNK_COMPOUND_STOPWORDS = {
     "licence_accorder",           # residue of the rights notice
+
+    # Islam Info apparatus that the per-title boilerplate gate misses
+    # because it varies with the issue (issue #74; topic 17 of periodical
+    # bundle lda-sha256:e360a804...). The running page header ("Page 8 |
+    # Islam Info N° 002 du Vendredi 7 Octobre 2005"; 137 issues), the byline
+    # of the sura column ("Sanogo Abou Amirat" with an e-mail address; 170
+    # issues) and the Radio Al Bayane programme grid's run of hours. NOT
+    # listed, though they share that topic: mahoulid (the Maouloud),
+    # al_bayane (Radio Al Bayane, the CNI's station) and haroun (mostly Imam
+    # Koné Haroun), which are the collection's object of study.
+    "page_islam_info",
+    "sanogo_abou_amirat",
+    "heure_heure_heure_heure",
     "university_press",
     "indiana_university_press",
 
@@ -823,7 +841,13 @@ _PILGRIM_LISTS = (
 TOPIC_MODEL_EXCLUSIONS: dict[str, dict[str, str]] = {
     "publications": {
         oid: _PILGRIM_LISTS
-        for oid in ("23757", "24190", "24233", "24234", "24635", "25286", "25287", "25289")
+        for oid in ("23757", "24190", "24233", "24234", "24635", "25286", "25287", "25289",
+                    # Issue #74: the 2026-12 re-OCR made the lists of these
+                    # Hajj issues legible (#107, hors-série #06-2, #04, #01);
+                    # at a 0.30 passage gate they formed a name-list topic.
+                    # Hors-série #07 (25284) is mostly prose: the passage
+                    # gate handles its lists.
+                    "23717", "25285", "25288", "25290")
     },
 }
 

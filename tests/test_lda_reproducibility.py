@@ -447,11 +447,12 @@ def test_exclusion_registry_lists_the_islam_info_issues():
 
     assert set(TOPIC_MODEL_EXCLUSIONS) == {"publications"}
     registry = topic_model_exclusions("publications")
-    assert sorted(registry) == ["23757", "24190", "24233", "24234", "24635", "25286", "25287", "25289"]
+    assert sorted(registry) == ["23717", "23757", "24190", "24233", "24234", "24635", "25285", "25286",
+                                "25287", "25288", "25289", "25290"]
     assert all("tabular lists of pilgrims' names" in reason for reason in registry.values())
     assert topic_model_exclusions("articles") == {}
     registry.clear()  # a copy: callers cannot edit the registry
-    assert len(topic_model_exclusions("publications")) == 8
+    assert len(topic_model_exclusions("publications")) == 12
 
 
 def _exclude(monkeypatch, ids):

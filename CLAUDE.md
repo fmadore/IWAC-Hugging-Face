@@ -158,7 +158,7 @@ apparatus, which is how `oxford`/`indiana`/`press` were cleared and why
 `berlin` and `licence` were not.
 
 **Some rows are excluded from topic modelling on purpose.**
-`TOPIC_MODEL_EXCLUSIONS` (`lda_topic_modeling/constants.py`) holds eight
+`TOPIC_MODEL_EXCLUSIONS` (`lda_topic_modeling/constants.py`) holds twelve
 `publications` rows, Islam Info issues whose text is mostly tabular lists of
 pilgrims' names; they formed a spurious name-list topic. They stay in the
 dataset and stay public, but fits skip them and prediction gives them null
