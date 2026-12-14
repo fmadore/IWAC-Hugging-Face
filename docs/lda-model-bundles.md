@@ -108,11 +108,14 @@ rather than transforming text, so existing bundles keep their identity and
 their theta exports stay reusable, and a bundle fitted before an entry was added
 still nulls that row at its next prediction.
 
-Eight `publications` rows are excluded: the Islam Info issues 23757, 24190,
-24233, 24234, 24635, 25286, 25287 and 25289. Their text is mostly tabular lists
-of pilgrims' names, which formed a spurious name-list topic (topic 18 of the
-periodical bundle fitted before the exclusion). They must stay excluded unless
-the lists are removed from their text.
+Twelve `publications` rows are excluded: the Islam Info issues 23757, 24190,
+24233, 24234, 24635, 25286, 25287 and 25289, and since #74 23717, 25285, 25288
+and 25290. Their text is mostly tabular lists of pilgrims' names, which formed a
+spurious name-list topic (topic 18 of the periodical bundle fitted before the
+exclusion). The second four became legible with the 2026-12 re-OCR and formed
+such a topic again at a 0.30 passage gate. Hors-série #07 (25284) also carries
+lists but is mostly prose, so the passage gate handles it. They must stay
+excluded unless the lists are removed from their text.
 
 Coherence is a diagnostic, not a universal quality grade. Inspect seed
 stability, alternative preprocessing, representative documents and borderline
@@ -160,8 +163,15 @@ The gate now drops 2.1 % of periodical passages at 0.20 (284 of 13,791) and
 the exclusion registry does not cover (*Islam Info* hors-série 25285, 25290 and
 25288, issue #107 23717), whose list passages score 0.20–0.35. The threshold
 therefore stays at 0.20; it now works mainly as a name-list filter rather than
-an OCR-damage filter. The periodical bundle was re-fitted at 0.20 on that
-revision (`lda-sha256:e360a804…`).
+an OCR-damage filter. The periodical bundle re-fitted at 0.20 on that revision
+(`lda-sha256:e360a804…`) still had an *Islam Info* apparatus topic (`haroun -
+sanogo_abou_amirat - mahoulid - oette - page_islam_info - al_bayane`). The
+running page header, the sura column's byline and the radio programme grid's
+run of hours are now junk compounds, and the OCR misreading `oette` is a
+stopword; the four list issues joined the exclusion registry. The current
+bundle (`lda-sha256:f3e68b15…`, 1,439 training documents) drops 232 of 13,702
+passages (1.7 %), has no apparatus, name-list or OCR-noise topic, and its
+largest topic is the dominant one for 305 issues (587 in `e360a804…`).
 
 ## Label relevance
 
