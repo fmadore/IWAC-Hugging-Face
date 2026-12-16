@@ -13,7 +13,12 @@ def test_review_sheet_links_use_the_public_site_slug(monkeypatch):
     assert source_link({"o:id": "42", "iwac_url": "https://x.test/given"}) == "https://x.test/given"
     built = source_link({"o:id": "42", "iwac_url": ""})
     assert built == item_page_url("42")
-    assert "/s/westafrica/" not in built
+    assert "/s/" not in built
+    # The fallback uses the row's IWAC identifier, unless it is restricted.
+    row = {"o:id": "42", "iwac_url": "", "identifier": "iwac-article-0000123"}
+    assert source_link(row).endswith("/afrique_ouest/item/iwac-article-0000123")
+    row["private_fields"] = ["identifier"]
+    assert source_link(row).endswith("/afrique_ouest/item/42")
 
 
 def test_tqdm_is_not_a_direct_dependency():

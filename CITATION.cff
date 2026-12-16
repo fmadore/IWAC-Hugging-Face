@@ -31,7 +31,7 @@ license: MIT
 repository-code: https://github.com/fmadore/IWAC-Hugging-Face
 # Landing page for the project as a whole. The dataset has its own URL and DOI
 # under `references` below; this field describes the software.
-url: https://islam.zmo.de/s/westafrica/
+url: https://islam.zmo.de/westafrica/
 authors:
   - family-names: Madore
     given-names: Frédérick

@@ -1,8 +1,8 @@
 # IWAC Hugging Face Pipeline
 
-Python pipeline that mirrors the [Islam West Africa Collection](https://islam.zmo.de/s/westafrica/) (IWAC) from its Omeka S site into versioned [Hugging Face](https://huggingface.co/datasets/fmadore/islam-west-africa-collection) datasets.
+Python pipeline that mirrors the [Islam West Africa Collection](https://islam.zmo.de/westafrica/) (IWAC) from its Omeka S site into versioned [Hugging Face](https://huggingface.co/datasets/fmadore/islam-west-africa-collection) datasets.
 
-[![Collection: IWAC](https://img.shields.io/badge/Collection-IWAC-1f6feb?style=flat-square)](https://islam.zmo.de/s/westafrica/)
+[![Collection: IWAC](https://img.shields.io/badge/Collection-IWAC-1f6feb?style=flat-square)](https://islam.zmo.de/westafrica/)
 [![Hugging Face dataset](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Dataset-ffd21e?style=flat-square&labelColor=555)](https://huggingface.co/datasets/fmadore/islam-west-africa-collection)
 [![CI](https://github.com/fmadore/IWAC-Hugging-Face/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fmadore/IWAC-Hugging-Face/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-3fb950?style=flat-square)](LICENSE)
@@ -12,7 +12,7 @@ Python pipeline that mirrors the [Islam West Africa Collection](https://islam.zm
 
 ## Context
 
-The [Islam West Africa Collection](https://islam.zmo.de/s/westafrica/) is an open-access digital database documenting Islam and Muslim communities in Benin, Burkina Faso, Côte d'Ivoire, Niger, Nigeria, and Togo since the 1960s. Created by [Frédérick Madore](https://www.frederickmadore.com/) and hosted at the Leibniz-Zentrum Moderner Orient (ZMO) in Berlin, it is a growing collection curated in [Omeka S](https://omeka.org/s/). Counts depend on the source date and dataset revision; report them from the snapshot used in your research.
+The [Islam West Africa Collection](https://islam.zmo.de/westafrica/) is an open-access digital database documenting Islam and Muslim communities in Benin, Burkina Faso, Côte d'Ivoire, Niger, Nigeria, and Togo since the 1960s. Created by [Frédérick Madore](https://www.frederickmadore.com/) and hosted at the Leibniz-Zentrum Moderner Orient (ZMO) in Berlin, it is a growing collection curated in [Omeka S](https://omeka.org/s/). Counts depend on the source date and dataset revision; report them from the snapshot used in your research.
 
 This pipeline reads the Omeka S REST API, flattens selected resource classes into tabular subsets, and computes semantic embeddings, lemmatised text, topic assignments, lexical metrics, and Islamic-calendar dates. It also imports sentiment annotations generated upstream in Omeka and computes panel aggregates. The resulting Hugging Face dataset can be loaded in one line.
 
@@ -279,7 +279,7 @@ The pipeline and the data it produces are separate objects, and which one you ci
 - **The dataset** — cite [`10.57967/hf/9857`](https://doi.org/10.57967/hf/9857). Hugging Face assigns a new DOI per revision and marks the previous one outdated, so check the [dataset page](https://huggingface.co/datasets/fmadore/islam-west-africa-collection) for the DOI matching the revision you loaded.
 - **The collection itself** — the underlying digital collection:
 
-> Madore, Frédérick. *Islam West Africa Collection*. Leibniz-Zentrum Moderner Orient. https://islam.zmo.de/s/westafrica/
+> Madore, Frédérick. *Islam West Africa Collection*. Leibniz-Zentrum Moderner Orient. https://islam.zmo.de/westafrica/
 
 ## Acknowledgements
 

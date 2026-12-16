@@ -110,11 +110,18 @@ def sha256(path: Path) -> str:
 
 def source_link(row) -> str:
     """The row's ``iwac_url``, else the public item page built the same way the
-    upload builds it (site slug and ``IWAC_PUBLIC_BASE_URL`` included)."""
+    upload builds it (site slug and ``IWAC_PUBLIC_BASE_URL`` included): from
+    the row's IWAC ``identifier`` when it is present and not restricted, else
+    from ``o:id``."""
     from iwac_common.omeka_client import item_page_url
 
     url = string(row.get("iwac_url"))
-    return url or item_page_url(quote(string(row["o:id"]), safe=""))
+    if url:
+        return url
+    private = row.get("private_fields")
+    restricted = isinstance(private, (list, tuple, np.ndarray)) and "identifier" in list(private)
+    identifier = "" if restricted else string(row.get("identifier"))
+    return item_page_url(quote(string(row["o:id"]), safe=""), identifier)
 
 
 def metadata(row, *, excerpt_chars=0, text_column="OCR") -> dict:

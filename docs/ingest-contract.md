@@ -41,6 +41,19 @@ of credentials by itself is not proof of that account's permissions.
 `OMEKA_BASE_URL` defaults to the production API (`https://islam.zmo.de/api`).
 `IWAC_PUBLIC_BASE_URL` sets the public site used for `iwac_url` and
 `iiif_manifest`; without it, `OMEKA_BASE_URL` minus its `/api` suffix is used.
+`iwac_url` is `<site>/afrique_ouest/item/<iwac identifier>` (the form the site
+serves since IWAC-SEO 1.9.0, with no `/s/`), built by
+`omeka_client.item_page_url_for`. The identifier is the record's
+`dcterms:identifier` literal matching
+`^iwac-(article|issue|video|document|image|reference|index)-[0-9]{7}$`, chosen
+by pattern because authority and reference records carry Wikidata, ORCID and
+OpenAlex URIs on the same property. A record without one, or whose identifier
+value is not explicitly public, gets `<site>/afrique_ouest/item/<o:id>`, which
+the site redirects to the identifier form: `iwac_url` is never in
+`private_fields`, so it must not carry a restricted value. The old
+`/s/afrique_ouest/item/<o:id>` links in published revisions still answer a 301.
+`iwac_url` is not a `DERIVED_FROM` source, so a changed URL clears no computed
+column on upload.
 The Hugging Face token (`HF_TOKEN`, else the cached login, else an interactive
 login) is resolved before the Omeka fetch, dry runs included, because even a dry
 run reads the authenticated Hub baseline; a missing token fails in seconds

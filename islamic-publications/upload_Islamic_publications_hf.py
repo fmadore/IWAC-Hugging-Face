@@ -38,7 +38,7 @@ from country_mapper import get_country_from_outlets
 from iwac_common.omeka_client import (
     OmekaApiClient,
     fetch_media_pointers,
-    item_page_url,
+    item_page_url_for,
 )
 from iwac_common.field_mappers import (
     visibility_metadata,
@@ -87,7 +87,7 @@ async def map_islamic_publication_item(item: Dict[str, Any], api: OmekaApiClient
         **visibility_metadata(item, "publications"),
         "identifier": get_value(item, "dcterms:identifier"),
         "added_date": extract_added_date(item),  # Date when item was added to Omeka
-        "iwac_url": item_page_url(item["o:id"]),
+        "iwac_url": item_page_url_for(item),
         "iiif_manifest": manifest_url,
         "PDF": primary_url,
         "thumbnail": thumbnail_url,

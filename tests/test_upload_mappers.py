@@ -133,9 +133,34 @@ def test_primary_media_failure_preserves_all_dependent_pointers(mapped, monkeypa
 
 @pytest.mark.parametrize("subset", list(UPLOAD_MODULES))
 def test_item_urls_follow_the_configured_host(mapped, subset):
+    # The fixture's "iwac-x-0000001" is not a real IWAC identifier, so the
+    # page falls back to the numeric id, still without the retired ``/s/``.
     assert mapped(subset)["iwac_url"] == (
-        "https://staging.example/s/afrique_ouest/item/501"
+        "https://staging.example/afrique_ouest/item/501"
     )
+
+
+@pytest.mark.parametrize("subset", list(UPLOAD_MODULES))
+def test_item_urls_use_the_public_iwac_identifier(mapped, monkeypatch, subset):
+    """IWAC-SEO 1.9.0 (IWAC-SEO#8): ``/afrique_ouest/item/<iwac identifier>``,
+    the identifier picked by pattern from among the external URIs."""
+    identifiers = [
+        {"type": "uri", "@id": "https://www.wikidata.org/wiki/Q58165678", "is_public": True},
+        {"type": "literal", "@value": "iwac-index-0000607", "is_public": True},
+    ]
+    monkeypatch.setitem(ITEM, "dcterms:identifier", identifiers)
+    assert mapped(subset)["iwac_url"] == (
+        "https://staging.example/afrique_ouest/item/iwac-index-0000607"
+    )
+
+
+@pytest.mark.parametrize("subset", list(UPLOAD_MODULES))
+def test_a_restricted_identifier_never_reaches_the_item_url(mapped, monkeypatch, subset):
+    # iwac_url is never in private_fields, so it must not carry a private value.
+    monkeypatch.setitem(ITEM, "dcterms:identifier", [
+        {"type": "literal", "@value": "iwac-article-0000123", "is_public": False},
+    ])
+    assert mapped(subset)["iwac_url"] == "https://staging.example/afrique_ouest/item/501"
 
 
 @pytest.mark.parametrize(
@@ -313,8 +338,41 @@ class TestHelpers:
         monkeypatch.delenv("IWAC_PUBLIC_BASE_URL")
         monkeypatch.delenv("OMEKA_BASE_URL")
         assert omeka_client.item_page_url(7) == (
-            "https://islam.zmo.de/s/afrique_ouest/item/7"
+            "https://islam.zmo.de/afrique_ouest/item/7"
         )
+
+    @pytest.mark.parametrize(
+        "identifier, slug",
+        [
+            ("iwac-article-0000123", "iwac-article-0000123"),
+            (" iwac-collection-0000001 ", "7"),  # item sets are not items
+            ("iwac-article-123", "7"),
+            ("iwac-x-0000001", "7"),
+            ("https://www.wikidata.org/wiki/Q1", "7"),
+            ("", "7"),
+            (None, "7"),
+        ],
+    )
+    def test_item_page_url_takes_only_a_valid_iwac_identifier(
+        self, monkeypatch, identifier, slug,
+    ):
+        monkeypatch.delenv("IWAC_PUBLIC_BASE_URL", raising=False)
+        monkeypatch.delenv("OMEKA_BASE_URL", raising=False)
+        assert omeka_client.item_page_url(7, identifier) == (
+            f"https://islam.zmo.de/afrique_ouest/item/{slug}"
+        )
+
+    def test_get_iwac_identifier_selects_by_pattern_not_position(self):
+        from iwac_common.field_mappers import get_iwac_identifier
+
+        item = {"o:id": 9, "dcterms:identifier": [
+            {"type": "uri", "@id": "https://orcid.org/0000-0003-0959-2092", "is_public": True},
+            {"@value": "Q58165678", "is_public": True},
+            {"@value": " iwac-reference-0000042 ", "is_public": False},
+        ]}
+        assert get_iwac_identifier(item) == "iwac-reference-0000042"
+        assert get_iwac_identifier(item, public_only=True) == ""
+        assert get_iwac_identifier({"o:id": 1}) == ""
 
 
 def test_unmapped_outlets_are_reported(capsys):

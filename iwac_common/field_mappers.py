@@ -222,6 +222,51 @@ def get_external_ids(
     return {scheme: "|".join(ids) for scheme, ids in found.items()}
 
 
+#: The collection's own record identifier, one per record of the seven
+#: exported classes, kept in ``dcterms:identifier`` beside any Wikidata /
+#: ORCID / OpenAlex URIs. Since IWAC-SEO 1.9.0 it is also the last segment of
+#: the record's public page (``/afrique_ouest/item/iwac-article-0000123``).
+IWAC_IDENTIFIER_RE = re.compile(
+    r"^iwac-(article|issue|video|document|image|reference|index)-[0-9]{7}$"
+)
+
+
+def get_iwac_identifier(
+    item: Dict[str, Any],
+    field: str = "dcterms:identifier",
+    *,
+    public_only: bool = False,
+) -> str:
+    """The item's ``iwac-<kind>-NNNNNNN`` literal, or ``""``.
+
+    Selected by pattern, never by position: authority and reference records
+    carry external URIs on the same property, in no guaranteed order. With
+    ``public_only`` a value without explicit ``is_public: true`` is skipped,
+    so a caller that publishes the result (the ``iwac_url`` column, which is
+    not masked by the projection) never exposes a restricted identifier.
+    A second matching literal is a data error upstream: the first is kept and
+    the duplicate logged.
+    """
+    found = ""
+    for value in _values(item, field):
+        literal = value.get("@value")
+        if not isinstance(literal, str):
+            continue
+        literal = literal.strip()
+        if not IWAC_IDENTIFIER_RE.match(literal):
+            continue
+        if public_only and value.get("is_public") is not True:
+            continue
+        if found and literal != found:
+            logger.warning(
+                "Item %s: several IWAC identifiers in %s (%r, %r); keeping the first",
+                item.get("o:id"), field, found, literal,
+            )
+            continue
+        found = found or literal
+    return found
+
+
 def get_rights_label(item: Dict[str, Any], field: str = "dcterms:rights") -> str:
     """Rights statements carry a human ``o:label`` beside the ``@id`` URI;
     prefer the label, fall back to the URI, then to ``@value``."""

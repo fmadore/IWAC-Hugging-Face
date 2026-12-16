@@ -53,7 +53,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from iwac_common.omeka_client import (
     OmekaApiClient,
     fetch_media_pointers,
-    item_page_url,
+    item_page_url_for,
 )
 from iwac_common.field_mappers import (
     visibility_metadata,
@@ -227,7 +227,7 @@ async def map_audiovisual_document(item: Dict[str, Any], api: OmekaApiClient) ->
         **visibility_metadata(item, "audiovisual"),
         "identifier": get_value(item, "dcterms:identifier"),
         "added_date": added_date,
-        "iwac_url": item_page_url(item["o:id"]),
+        "iwac_url": item_page_url_for(item),
         # Empty on a YouTube row: that media stores no file, so there is no
         # canvas to show. Kept for the deposited recordings.
         "iiif_manifest": manifest_url,

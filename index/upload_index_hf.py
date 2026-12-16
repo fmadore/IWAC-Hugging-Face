@@ -40,7 +40,7 @@ from iwac_common.omeka_client import (
     OmekaApiClient,
     fetch_iiif_thumbnail_url,
     iiif_thumbnail_visible,
-    item_page_url,
+    item_page_url_for,
 )
 from iwac_common.field_mappers import (
     visibility_metadata,
@@ -137,7 +137,7 @@ async def map_index_item(item: Dict[str, Any], api: OmekaApiClient) -> Dict[str,
         # The URIs it drops: bare Wikidata, ORCID and OpenAlex ids.
         **get_external_ids(item, EXTERNAL_ID_COLUMNS["index"]),
         "added_date": extract_added_date(item),  # Date when item was added to Omeka
-        "iwac_url": item_page_url(item["o:id"]),
+        "iwac_url": item_page_url_for(item),
         "thumbnail": thumbnail_url,
         # ``or ""``: the key can be present with JSON null.
         "Titre": item.get("o:title") or "",

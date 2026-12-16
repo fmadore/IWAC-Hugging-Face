@@ -35,7 +35,7 @@ from typing import Dict, Any, List
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-from iwac_common.omeka_client import OmekaApiClient, item_page_url
+from iwac_common.omeka_client import OmekaApiClient, item_page_url_for
 from iwac_common.field_mappers import (
     visibility_metadata,
     countries_from_item_sets,
@@ -192,7 +192,7 @@ async def map_reference(item: Dict[str, Any], api: OmekaApiClient) -> Dict[str, 
     return {
         "o:id": item["o:id"],
         **visibility_metadata(item, "references"),
-        "iwac_url": item_page_url(item["o:id"]),
+        "iwac_url": item_page_url_for(item),
         "identifier": _get_iwac_identifier(item, "dcterms:identifier"),
         # Bare Wikidata / OpenAlex ids from the URIs beside the iwac literal.
         **get_external_ids(item, EXTERNAL_ID_COLUMNS["references"]),

@@ -41,6 +41,7 @@ from rich.progress import (
     TimeElapsedColumn,
 )
 from . import settings as _settings  # noqa: F401 -- importing it loads .env once
+from .field_mappers import IWAC_IDENTIFIER_RE, get_iwac_identifier
 
 
 logger = logging.getLogger(__name__)
@@ -583,9 +584,30 @@ def public_base_url() -> str:
     return DEFAULT_PUBLIC_BASE_URL
 
 
-def item_page_url(item_id: Union[str, int]) -> str:
-    """Public item page (the ``iwac_url`` column)."""
-    return f"{public_base_url()}/s/{SITE_SLUG}/item/{item_id}"
+def item_page_url(item_id: Union[str, int], identifier: Optional[str] = "") -> str:
+    """Public item page (the ``iwac_url`` column).
+
+    Since IWAC-SEO 1.9.0 the site serves records at
+    ``/afrique_ouest/item/<iwac identifier>`` (no ``/s/``), the identifier
+    being the record's ``iwac-<kind>-NNNNNNN`` value of ``dcterms:identifier``.
+    A record without one (a new authority or reference, until it is assigned)
+    keeps ``/afrique_ouest/item/<o:id>``, which the site also serves. The old
+    ``/s/afrique_ouest/item/<o:id>`` form answers a 301 and is never emitted.
+    """
+    slug = (identifier or "").strip()
+    if not IWAC_IDENTIFIER_RE.match(slug):
+        slug = str(item_id)
+    return f"{public_base_url()}/{SITE_SLUG}/item/{slug}"
+
+
+def item_page_url_for(item: Dict[str, Any]) -> str:
+    """:func:`item_page_url` of an Omeka item, from its public IWAC identifier.
+
+    Only an explicitly public identifier value is used: ``iwac_url`` is not
+    in any row's ``private_fields``, so a restricted identifier written into
+    it would be published. Such a record gets the numeric form instead.
+    """
+    return item_page_url(item["o:id"], get_iwac_identifier(item, public_only=True))
 
 
 def iiif_manifest_url(item_id: Union[str, int]) -> str:
@@ -749,6 +771,7 @@ __all__ = [
     "SITE_SLUG",
     "public_base_url",
     "item_page_url",
+    "item_page_url_for",
     "iiif_manifest_url",
     "fetch_iiif_thumbnail_url",
     "iiif_thumbnail_visible",
