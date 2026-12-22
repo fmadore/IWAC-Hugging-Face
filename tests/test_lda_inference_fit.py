@@ -87,3 +87,21 @@ def test_failed_fit_removes_its_staging_directory(monkeypatch, tmp_path):
                             frozen_preprocessing(set(), "Français", None), set(), None, None,
                             SimpleNamespace(info=lambda *a: None))
     assert not any(p.name.startswith(".fit-") for p in tmp_path.iterdir())
+
+
+def test_fits_skip_the_unused_perplexity_passes(monkeypatch):
+    seen = []
+    original = modeling.LdaModel.__init__
+
+    def init(self, *args, **kwargs):
+        seen.append(kwargs.get("eval_every", 10))
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(modeling.LdaModel, "__init__", init)
+    docs = [["imam", "mosquée", "prière"], ["école", "élève", "maître"]] * 4
+    dictionary = Dictionary(docs)
+    corpus = [dictionary.doc2bow(d) for d in docs]
+    modeling.create_lda_model(corpus, dictionary, num_topics=2, passes=1, iterations=10)
+    modeling.find_optimal_topics(corpus, dictionary, docs, topic_range_start=2, topic_range_end=2,
+                                 sweep_passes=1, sweep_iterations=10)
+    assert seen == [None, None]
