@@ -88,8 +88,8 @@ iwac-mirror --dataset private
 iwac-analyze similarity-calibration
 ```
 
-The cutoffs 0.91 and 0.97 were last calibrated on 2026-12-09, on vectors older
-than embedding format 3 (2026-12-10). If a cutoff changes, update
+The cutoffs 0.91 and 0.97 were reviewed on embedding format 3 on 2026-12-22 and
+kept. After another change of vectors, calibrate again; if a cutoff changes, update
 `reprint_candidates.py --min-cosine`, `NEAR_DUP_THRESHOLD` with its
 configuration hash, and [the research validation protocol](research-validation.md).
 Re-run `iwac-analyze keyness` if you cite burst dates (a burst could start in

@@ -43,6 +43,7 @@ from .constants import (
     DEFAULT_PASSES,
     DEFAULT_ITERATIONS,
     DEFAULT_CHUNKSIZE,
+    MIN_LAST_BATCH_SHARE,
     DEFAULT_RANDOM_STATE,
     DEFAULT_MINIMUM_PROBABILITY,
     DEFAULT_NO_BELOW,
@@ -351,6 +352,19 @@ def build_corpus(
 EVAL_EVERY = None
 
 
+def warn_small_last_batch(n_chunks: int, chunksize: int, log: logging.Logger) -> bool:
+    """Warn, and return True, when each training pass ends on a tiny batch."""
+    last = n_chunks % chunksize
+    if n_chunks <= chunksize or not 0 < last < MIN_LAST_BATCH_SHARE * chunksize:
+        return False
+    log.warning(
+        f"Each pass ends on a batch of only {last} of {n_chunks} training chunks "
+        f"(chunksize={chunksize}), which can collapse documents into one topic. "
+        "Choose a --chunksize that divides them more evenly."
+    )
+    return True
+
+
 def create_lda_model(
     corpus: List[List[Tuple[int, int]]],
     dictionary: Dictionary,
@@ -372,6 +386,7 @@ def create_lda_model(
 
     log.info(f"Training LDA: {num_topics} topics, {passes} passes, "
              f"{iterations} iterations, chunksize={chunksize}")
+    warn_small_last_batch(len(corpus), chunksize, log)
 
     common_kwargs: Dict[str, Any] = dict(
         corpus=corpus,
@@ -1140,6 +1155,7 @@ def find_optimal_topics(
 
     if not candidates:
         raise ValueError("Topic sweep must contain at least one candidate")
+    warn_small_last_batch(len(corpus), chunksize, log)
     results = [
         _sweep_k(k, seeds, corpus, dictionary, tokenized_docs, holdout_corpus, log,
                  passes=sweep_passes, iterations=sweep_iterations, chunksize=chunksize)

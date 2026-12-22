@@ -300,6 +300,26 @@ topic holds 17 %, no topic belongs to one book, shared C_v rises from
 inflated by book topics, which every seed recovers). The English model was already
 balanced uncapped (2-36 documents per topic); a cap lowered both scores.
 
+**Batch size for French `references` (1,024).** gensim updates the topics after
+every batch of `--chunksize` training chunks, the shorter last one included. On
+2026-12-22 the subset had 2,033 chunks (379 documents), so the default of 2,000
+ended each pass on a batch of 33: one topic took 192 of 385 documents and two took
+none. At k=16, three seeds:
+
+| Batch size | C_v | NPMI | Stability |
+|---|---|---|---|
+| 512 | 0.549 | -0.045 | 0.288 |
+| **1,024** | **0.556** | **-0.012** | 0.282 |
+| 2,000 | 0.439 | -0.120 | 0.412 |
+| 4,096 (one batch) | 0.525 | -0.039 | 0.273 |
+
+The higher stability at 2,000 comes with the worst coherence and is no argument
+for it. At 1,024 the largest topic holds 59 of 385 documents. The other three
+models leave a last batch of several hundred chunks and keep 2,000. The choice
+depends on corpus size: above 2,048 chunks, 1,024 leaves a tiny third batch. A fit
+or sweep therefore warns when the last batch is below 10 % of the batch size
+(`MIN_LAST_BATCH_SHARE`); choose another size when it does.
+
 **Boilerplate threshold (30 % of a title's issues).** Reviewed on 2026-12-10 at 50 %
 (347 n-grams) and 30 %. Every candidate was a masthead, staff or subscription box,
 address, price or legal-deposit line, recurring advertisement, rubric header, fixed

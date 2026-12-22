@@ -213,12 +213,27 @@ weighted the same way, by its own retention rates (`split.choice`). Choosing on
 its raw precision picked a cutoff too low for production (see the 2026-11-25
 run below).
 
-**Pending re-run.** Every figure in this section describes vectors older than
-embedding format 3 (2026-12-10: chunks cut at the real UTF-8 byte limit and at
-word boundaries, #40). The run of 2026-12-09 confirmed 0.91 and 0.97 on the
-earlier vectors; no calibration has been run on format 3 yet. The two values stay
-the defaults, but do not quote the recall and precision below for current
-vectors until `iwac-analyze similarity-calibration` has been re-run on them.
+**Current calibration (2026-12-22, embedding format 3).** Run on `articles` at
+private revision `33d5164e829e5266d44f9df3b582e32036d151eb` (code `5a29945`,
+embedding configuration `1b9ab950…`): 130,083 scored pairs, 1,096 lexical
+duplicates, 298 and 329 families per half, 64,740 straddling pairs excluded.
+With 95% bootstrap intervals over 7,022 units:
+
+| Threshold | Recall (held-out half) | Precision, production mix | Precision, held-out half |
+|---|---|---|---|
+| 0.915 (prefilter, chosen) | 0.971 (0.952–0.987) | 0.085 (0.074–0.097) | 0.156 (0.138–0.175) |
+| 0.97 (near-duplicate, chosen) | 0.675 (0.614–0.731) | **0.936** (0.912–0.957) | 0.959 (0.935–0.977) |
+
+**0.97 is confirmed.** The prefilter came out one grid step higher than the
+default, and **0.91 is kept**: over all scored pairs (in sample) it recalls
+0.984 of the lexical duplicates against 0.978 at 0.915, for 15,492 pairs to
+check instead of 12,579, and a pair the prefilter misses is never checked. Quote
+these figures for current vectors.
+
+**Earlier runs.** Everything from here to the end of the 2026-12-09 table
+describes vectors older than embedding format 3 (2026-12-10: chunks cut at the
+real UTF-8 byte limit and at word boundaries, #40). Keep it as history; do not
+quote it for current vectors.
 
 The current defaults, 0.91 for the prefilter and 0.97 for the near-duplicate
 cutoff, were chosen in 2026-10 on the EmbeddingGemma 2 article vectors by an
@@ -248,8 +263,8 @@ defaults in use. With 95% bootstrap intervals over 7,010 units:
 | 0.97 (near-duplicate) | 0.664 (0.606–0.718) | **0.934** (0.910–0.953) | 0.955 (0.931–0.976) |
 
 Quote the production-mix column for precision; the held-out-half column is
-shown only to make the bias visible. Over all scored pairs (both halves, in
-sample) 0.97 selects 778 pairs at 0.936 precision. The prefilter's low
+shown only to make the bias visible. In that run, over all scored pairs (both halves, in
+sample) 0.97 selected 778 pairs at 0.936 precision. The prefilter's low
 precision is by design: it only decides which pairs get the lexical check.
 Both defaults were confirmed, and 0.97 is the lowest grid cutoff meeting the
 precision target on the production mix (0.965 gives 0.849, 0.975 gives 0.972

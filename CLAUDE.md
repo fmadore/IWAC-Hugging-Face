@@ -243,9 +243,9 @@ out); do not quote the old recall/precision. Its first run (2026-11-25)
 chose 0.965 for the near-duplicate cutoff, but from halves stripped of the
 cross-half pairs, all negatives; choosing and reporting on the production class
 mix (2026-12-09, same data) confirms both 0.91 and 0.97 (0.934 operating
-precision, 0.664 recall; see `docs/research-validation.md`). Those runs predate
-embedding format 3 (2026-12-10), so both cutoffs are pending a re-run on the
-current vectors. The image resize must stay the Pillow path in
+precision, 0.664 recall; see `docs/research-validation.md`). Re-run on embedding
+format 3 (2026-12-22): 0.97 confirmed (0.936 precision, 0.675 recall); the
+prefilter chose 0.915, and 0.91 is kept because it misses fewer reprints. The image resize must stay the Pillow path in
 `image_patches`: transformers.js resizes differently (cosine down to 0.92
 against the reference). Consumers embed queries as
 `task: search result | query: {q}` (`_gemma_encoder.QUERY_PREFIX`). On a CPU a

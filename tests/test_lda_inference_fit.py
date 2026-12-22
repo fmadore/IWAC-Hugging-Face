@@ -69,6 +69,17 @@ def test_training_corpus_drops_chunks_left_empty_by_the_dictionary():
     assert all(corpus)
 
 
+@pytest.mark.parametrize("n_chunks, chunksize, warns", [
+    (2033, 2000, True), (2049, 1024, True),               # a last batch of 33, then of 1
+    (2033, 1024, False), (2742, 2000, False),              # balanced enough
+    (4000, 2000, False), (2000, 2000, False), (5, 2000, False),  # no short extra batch
+])
+def test_a_tiny_last_batch_is_reported(caplog, n_chunks, chunksize, warns):
+    with caplog.at_level("WARNING"):
+        assert modeling.warn_small_last_batch(n_chunks, chunksize, modeling.logging.getLogger("lda")) is warns
+    assert bool(caplog.records) is warns
+
+
 def test_failed_fit_removes_its_staging_directory(monkeypatch, tmp_path):
     def boom(*args, **kwargs):
         raise RuntimeError("disk full")
@@ -80,9 +91,9 @@ def test_failed_fit_removes_its_staging_directory(monkeypatch, tmp_path):
     monkeypatch.setattr(ltm, "get_topic_label", lambda *a, **k: "imam")
     monkeypatch.setattr(ltm, "save_lda_model", boom)
     settings = SimpleNamespace(model_root=tmp_path, lambda_relevance=None, num_topics=1,
-                               topic_label_words=3)
+                               topic_label_words=3, chunksize=1)
     args = SimpleNamespace(no_below=1, no_above=1.0, passes=1,
-                           iterations=1, chunksize=1, workers=None)
+                           iterations=1, workers=None)
     with pytest.raises(RuntimeError, match="disk full"):
         ltm.fit_and_publish(args, settings, SimpleNamespace(texts=["imam"], groups=["1"]),
                             frozen_preprocessing(set(), "Français", None), None, None,

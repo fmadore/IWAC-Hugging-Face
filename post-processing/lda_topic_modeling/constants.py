@@ -598,6 +598,10 @@ DEFAULT_NUM_TOPICS = 30
 DEFAULT_PASSES = 25          # more passes = better convergence on CPU
 DEFAULT_ITERATIONS = 600     # allow more iterations per E-step
 DEFAULT_CHUNKSIZE = 2000
+# gensim updates the topics after every batch of ``chunksize`` training chunks,
+# the last, shorter one included. A tiny last batch skews every pass; a fit
+# warns when it is below this share of ``chunksize``.
+MIN_LAST_BATCH_SHARE = 0.10
 DEFAULT_RANDOM_STATE = 42
 DEFAULT_MINIMUM_PROBABILITY = 0.01
 # Dictionary document-frequency bounds are counted in SOURCE documents
@@ -674,7 +678,8 @@ DEFAULT_HOLDOUT_FRACTION = 0.0
 # A pinned k (preset or --num-topics) always wins for the production fit:
 # with one, --optimize-topics only reports the sweep and exits.
 #
-# "phrase_min_docs" overrides DEFAULT_PHRASE_MIN_DOCS per subset.
+# "phrase_min_docs" overrides DEFAULT_PHRASE_MIN_DOCS per subset, and
+# "chunksize" (training chunks per batch) DEFAULT_CHUNKSIZE.
 #
 # "language_overrides" lets one config serve several languages from separate
 # models, keyed by the resolved language and merged over the base preset.
@@ -718,6 +723,10 @@ CONFIG_PRESETS: dict[str, dict] = {
         "chunk_words": 1000,
         # Uncapped, ten long books each claimed a topic of their own.
         "max_chunks_per_doc": 16,
+        # At 2,000 the 2,033 French chunks left a last batch of 33, and one
+        # topic took half the documents (docs/lda-model-bundles.md,
+        # "Batch size for French references").
+        "chunksize": 1024,
         # Issue #63. A row whose text disagrees with its catalogued language
         # (function-word counts on lemma_text) is neither trained on nor
         # assigned a topic: one French text catalogued English put "d'un" in
@@ -738,6 +747,7 @@ CONFIG_PRESETS: dict[str, dict] = {
                 # Already balanced uncapped (2-36 documents per topic); a cap
                 # lowered both C_v and stability.
                 "max_chunks_per_doc": None,
+                "chunksize": DEFAULT_CHUNKSIZE,
             },
         },
     },
