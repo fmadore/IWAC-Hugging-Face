@@ -20,17 +20,20 @@ Before opening a pull request, run the same checks as CI:
 python -m compileall -q . -x '(^|/)(\.venv|\.git|\.cache[^/]*|build|dist)/'
 python -m ruff check .
 python -m pytest tests -q --cov=. --cov-report=json
-python scripts/check_coverage.py coverage.json --core-min 70
+python scripts/check_coverage.py coverage.json --core-min 88
 python -m pip check
 ```
 
 Without activating, call the environment's interpreter directly:
 `.venv/bin/python` on Linux or macOS, `.venv\Scripts\python` on Windows.
 
-CI repeats the locked environment on Linux/Python 3.12, Linux/Python 3.13, and
+CI runs on every pull request, from this repository or a fork, and on pushes to
+`main`; start it by hand (workflow dispatch) for a branch without a pull request.
+It repeats the locked environment on Linux/Python 3.12, Linux/Python 3.13, and
 Windows/Python 3.12. A separate Linux job tests the latest supported dependency
-ranges. Coverage measures the complete production tree while retaining the
-70% shared-core gate. A wheel job installs into a separate environment and runs
+ranges, and runs alone every week so that upstream drift shows without a push.
+Coverage measures the complete production tree, with an 88% gate on the shared
+core. A wheel job installs into a separate environment and runs
 every command's `--help` from an empty directory (`scripts/wheel_smoke.py`); no
 source-path imports can rescue an incomplete distribution.
 
@@ -48,6 +51,11 @@ uv pip compile requirements-dev.txt --generate-hashes --universal --python-versi
 Runtime dependencies come from `requirements-core.txt`, `requirements-nlp.txt`
 and `requirements-analysis.txt`; both package metadata and requirements files
 reuse them. Keep install ranges separate from the exact research lock.
+
+Tests must exercise the checkout they live in. An editable install maps
+`iwac_pipeline.analyses` and its siblings to the checkout it was made from, so in
+a second clone or a git worktree `tests/conftest.py` stops the run until you
+repeat `python -m pip install -e . --no-deps` there (or use a venv per checkout).
 
 ## Data-safety rules
 

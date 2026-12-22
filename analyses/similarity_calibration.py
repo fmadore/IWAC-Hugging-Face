@@ -29,8 +29,9 @@ family takes a side from the hash of its own id. A pair whose two items sit on
 different sides belongs to neither half and is counted as excluded, so no item
 appears in both halves. Held-out recall and precision carry a bootstrap
 interval resampling whole units: the family for a pair touching one (the
-smaller family key if it touches two), else the pair's smaller item id. Two
-non-family pairs sharing an item are therefore resampled independently; that
+smaller family key if it touches two), else the pair's smaller item id, so
+non-family pairs with the same smaller id move together. Two non-family pairs
+sharing an item in any other position are resampled independently; that
 dependence is not modelled.
 
 Excluding the straddling pairs drops only negatives (a family never
@@ -342,7 +343,7 @@ def calibrate(pairs: pd.DataFrame, *, label_jaccard=0.45, target_recall=0.98, ta
              "pairs_excluded_straddling": int((half == -1).sum()),
              "unseen_pair_retention": retention,
              "leakage": "None at item level: a pair whose items fall on different sides is excluded. "
-                        "Non-family pairs sharing an item are separate bootstrap units."}
+                        "Non-family pairs share a bootstrap unit only when their smaller item id is the same."}
     return chosen, held_out, curve(pairs, label), split
 
 

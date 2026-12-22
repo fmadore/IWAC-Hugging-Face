@@ -142,7 +142,11 @@ def annotation_sample(df, *, per_stratum=3, challenge_size=30, seed=42,
         raise ValueError(f"Difficult IDs absent from this snapshot: {sorted(unknown)[:10]}")
     selected = _probability_sample(work, strata, per_stratum)
     chosen = {str(work.at[idx, "o:id"]) for idx, *_ in selected}
-    selected += _challenge_sample(work, models, chosen, difficult, challenge_size)
+    challenge = _challenge_sample(work, models, chosen, difficult, challenge_size)
+    selected += challenge
+    # Flagged sources fill the challenge set first; beyond its size they are
+    # named here, never dropped without a trace.
+    omitted = sorted(difficult - chosen - {str(work.at[idx, "o:id"]) for idx, *_ in challenge})
     sheets, order = _sheets(work, selected, excerpt_chars=excerpt_chars, text_column=text_column)
     audit = pd.DataFrame([{
         "o:id": str(work.at[idx, "o:id"]), "stable_rank": work.at[idx, "_rank"],
@@ -157,6 +161,9 @@ def annotation_sample(df, *, per_stratum=3, challenge_size=30, seed=42,
     summary = {"seed": seed, "strata": list(strata), "population": len(df),
                "probability_sample": int(audit["sample_group"].eq("stratified_probability").sum()),
                "challenge_sample": int(audit["sample_group"].eq("challenge_nonprobability").sum()),
+               "expert_flagged": {"supplied": len(difficult), "in_probability_sample": len(difficult & chosen),
+                                  "in_challenge_sample": len(difficult) - len(difficult & chosen) - len(omitted),
+                                  "omitted_ids": omitted},
                "annotation_generation": models[0].generation,
                "models": [{"id": m.model_id, "prompt_fingerprint": m.prompt_fingerprint} for m in models],
                "blinding": "Annotator and adjudication sheets share one order, from a hash independent of "
@@ -188,6 +195,10 @@ def main():
         models=models,
         difficult_ids=[x.strip() for x in difficult if x.strip()],
         excerpt_chars=args.excerpt_chars, text_column=args.text_column)
+    omitted = summary["expert_flagged"]["omitted_ids"]
+    if omitted:
+        print(f"⚠ {len(omitted)} expert-flagged source(s) do not fit in --challenge-size {args.challenge_size} "
+              f"and are on no sheet; raise it by {len(omitted)} to include them (listed in the summary)")
     save_reports(args, df, "annotation_review", {**sheets, "selection_audit": audit}, summary)
 
 

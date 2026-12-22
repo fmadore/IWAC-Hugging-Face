@@ -1,19 +1,26 @@
 name: CI
 
+# Pull requests (same-repo and fork) run once, on the merge result; a push runs
+# only on main, so a branch with an open pull request is not tested twice. The
+# weekly run tests the newest supported dependencies, which drift without a push.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   static-checks:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -37,23 +44,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            python: "3.12"
-            dependencies: locked
-            coverage_artifact: true
-          - os: ubuntu-latest
-            python: "3.13"
-            dependencies: locked
-            coverage_artifact: false
-          - os: windows-latest
-            python: "3.12"
-            dependencies: locked
-            coverage_artifact: false
-          - os: ubuntu-latest
-            python: "3.12"
-            dependencies: latest-supported
-            coverage_artifact: false
+        # The first list is the weekly run, the second every other event.
+        include: >-
+          ${{ fromJSON(github.event_name == 'schedule' && '[
+            {"os": "ubuntu-latest", "python": "3.12", "dependencies": "latest-supported", "coverage_artifact": false}
+          ]' || '[
+            {"os": "ubuntu-latest", "python": "3.12", "dependencies": "locked", "coverage_artifact": true},
+            {"os": "ubuntu-latest", "python": "3.13", "dependencies": "locked", "coverage_artifact": false},
+            {"os": "windows-latest", "python": "3.12", "dependencies": "locked", "coverage_artifact": false},
+            {"os": "ubuntu-latest", "python": "3.12", "dependencies": "latest-supported", "coverage_artifact": false}
+          ]') }}
     env:
       PYTHONUTF8: "1"
     steps:
@@ -78,7 +78,7 @@ jobs:
           python -m pytest tests -q --cov=.
           --cov-report=term:skip-covered --cov-report=xml --cov-report=json
       - name: Preserve shared-core coverage gate and report every pipeline area
-        run: python scripts/check_coverage.py coverage.json --core-min 70
+        run: python scripts/check_coverage.py coverage.json --core-min 88
       - name: Upload coverage reports
         if: matrix.coverage_artifact
         uses: actions/upload-artifact@v7
@@ -92,6 +92,7 @@ jobs:
 
   wheel:
     name: Installed wheel
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

@@ -200,10 +200,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     add_input_args(parser, excerpts=True)
     parser.add_argument("--embedding-column", default="embedding_OCR")
-    # Recall-oriented prefilter for EmbeddingGemma 2 article vectors, chosen by
-    # iwac-analyze similarity-calibration (2026-10). Its held-out recall came from
-    # the old per-pair split; re-run the calibration before quoting it.
-    parser.add_argument("--min-cosine", type=float, default=0.91)
+    # Recall-oriented prefilter for EmbeddingGemma 2 article vectors, confirmed by
+    # iwac-analyze similarity-calibration on 2026-12-09. Embedding format 3
+    # (2026-12-10) changed the vectors afterwards: re-run the calibration before
+    # quoting its recall (docs/research-validation.md).
+    parser.add_argument("--min-cosine", type=float, default=0.91,
+                        help="Cosine prefilter (default: %(default)s, calibrated before embedding format 3; "
+                             "pending an iwac-analyze similarity-calibration re-run)")
     parser.add_argument("--min-jaccard", type=float, default=0.45)
     parser.add_argument("--shingle-size", type=int, default=3)
     parser.add_argument("--top-k", type=int, default=20)

@@ -55,6 +55,20 @@ def test_missing_year_prevents_stable_outlet_and_ranges_not_assigned(corpus):
     assert not ledger.stable_outlet_cohort.any()
 
 
+def test_rows_without_an_outlet_are_never_a_stable_outlet(corpus):
+    corpus["newspaper"] = corpus["newspaper_ids"] = None
+    _, ledger, summary = coverage_report(corpus, year_min=2000, year_max=2001)
+    assert set(ledger.outlet_key) == {"[missing]"}
+    assert summary["included"] == 12 and summary["stable_outlets"] == 0
+
+
+def test_partly_linked_outlet_is_one_stable_outlet(corpus):
+    corpus.loc[corpus.index % 2 == 1, "newspaper_ids"] = None  # every 2001 issue lacks its ID
+    _, ledger, summary = coverage_report(corpus, year_min=2000, year_max=2001)
+    assert set(ledger.outlet_key) == {"100"}
+    assert summary["stable_outlets"] == 1 and ledger.stable_outlet_cohort.all()
+
+
 def test_parent_private_access_not_public_text(corpus):
     corpus["OCR_is_public"] = True
     corpus["o:is_public"] = False
@@ -86,6 +100,37 @@ def test_stratified_sample_reproducible_blinded_and_weighted(corpus):
         assert sheet["o:id"].tolist() == audit["o:id"].tolist()
     assert all(sheets["adjudication"].adjudicated_polarity.eq(""))
     assert summary["annotation_generation"] == models[0].generation
+
+
+def test_inclusion_probability_and_weight_follow_each_stratum(corpus):
+    corpus["country"] = ["Togo"] * 7 + ["Bénin"] * 2 + ["Niger"] * 3
+    _, audit, _ = annotation_sample(corpus, per_stratum=3, challenge_size=0, strata=("country",))
+    design = audit.groupby("stratum")[["stratum_population", "stratum_sampled", "inclusion_probability",
+                                       "design_weight"]].agg(["min", "max"])
+    for stratum, population, sampled in (("Togo", 7, 3), ("Bénin", 2, 2), ("Niger", 3, 3)):
+        expected = [population, sampled, sampled / population, population / sampled]
+        assert design.loc[stratum].tolist() == pytest.approx([v for e in expected for v in (e, e)])
+    assert audit.design_weight.sum() == pytest.approx(12)
+
+
+def test_flagged_sources_beyond_the_challenge_size_are_named(corpus, tmp_path, monkeypatch, capsys):
+    flagged = [str(i) for i in range(1, 11)]
+    sheets, audit, summary = annotation_sample(corpus, per_stratum=1, challenge_size=4, strata=("country",),
+                                               difficult_ids=flagged)
+    report = summary["expert_flagged"]
+    assert report["supplied"] == 10 and report["in_challenge_sample"] == 4
+    assert report["in_probability_sample"] + report["in_challenge_sample"] + len(report["omitted_ids"]) == 10
+    assert set(report["omitted_ids"]) == set(flagged) - set(audit["o:id"])
+    assert "expert_flagged" not in sheets["annotator_a"]  # the sheets stay blind
+    from iwac_pipeline.analyses import annotation_review
+    corpus.to_parquet(tmp_path / "in.parquet", index=False)
+    (tmp_path / "flags.txt").write_text("\n".join(flagged), encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["annotation_review.py", "--input", str(tmp_path / "in.parquet"),
+                                     "--output-dir", str(tmp_path / "out"), "--strata", "country",
+                                     "--per-stratum", "1", "--challenge-size", "4",
+                                     "--difficult-ids", str(tmp_path / "flags.txt")])
+    annotation_review.main()
+    assert f"{len(report['omitted_ids'])} expert-flagged source(s) do not fit" in capsys.readouterr().out
 
 
 def test_annotator_sheets_are_blind_and_independent(corpus):
@@ -205,6 +250,14 @@ def test_reprint_requires_lexical_support_and_never_marks_verified(corpus):
     assert exclusions["o:id"].tolist() == ["4"]
     assert summary["pairs_checked_lexically"] == 3
     assert not any("excerpt" in c for c in pairs)
+
+
+def test_reprint_counts_sources_whose_neighbour_list_was_cut(corpus):
+    corpus = corpus.head(4)  # four identical texts and vectors: three neighbours each
+    _, _, cut = reprint_candidates(corpus, top_k=2)
+    _, _, whole = reprint_candidates(corpus, top_k=3)
+    assert cut["sources_truncated_by_top_k"] == 4
+    assert whole["sources_truncated_by_top_k"] == 0 and whole["candidate_pairs"] == 6
 
 
 def test_reprint_date_filter_and_order_independence(corpus):
@@ -340,7 +393,7 @@ def test_reprint_shingles_only_candidate_documents(corpus):
 
 
 BLOCK_PACKAGE = """
-import runpy, sys
+import pathlib, runpy, sys
 class Block:
     @staticmethod
     def find_spec(name, path=None, target=None):
@@ -355,12 +408,12 @@ try:
     runpy.run_path(script, run_name="__main__")
 except SystemExit as exc:
     assert exc.code in (0, None), exc.code
-names = {m.__file__ for m in list(sys.modules.values()) if getattr(m, "__file__", None)}
-loaded = [n for n in names if "/analyses/" in n.replace("\\\\", "/")]
-assert len(loaded) == len(set(loaded))
 # One module object per analyses/ file: never both a plain and a package copy.
-stems = [n.rsplit("/", 1)[-1] for n in loaded]
-assert len(stems) == len(set(stems)), sorted(stems)
+folder = pathlib.Path(script).resolve().parent
+modules = {id(m): m.__file__ for m in list(sys.modules.values()) if getattr(m, "__file__", None)}
+loaded = sorted(pathlib.Path(f).name for f in modules.values() if pathlib.Path(f).resolve().parent == folder)
+assert "_research.py" in loaded, loaded
+assert len(loaded) == len(set(loaded)), loaded
 print("ok")
 """
 

@@ -1,11 +1,14 @@
 """Cosine cutoffs are re-derived per vector space against lexical evidence."""
 from __future__ import annotations
 
+import json
+
 import pandas as pd
 import pytest
 
+from iwac_pipeline.analyses import similarity_calibration
 from iwac_pipeline.analyses.similarity_calibration import (
-    add_lexical_jaccard, calibrate, choose, component_bootstrap, curve, family_halves,
+    add_lexical_jaccard, calibrate, choose, class_weights, component_bootstrap, curve, family_halves,
     neighbor_pairs, pair_components, scored_configurations,
 )
 from related_articles import NEAR_DUP_CALIBRATION, near_dup_label
@@ -124,6 +127,15 @@ def test_production_mix_restores_the_negatives_the_split_discards():
     assert result["precision"] > overall  # the bias the issue describes
     assert mix["precision"] == pytest.approx(overall, abs=0.05)
     assert mix["recall"] == pytest.approx(result["recall"])
+    # The interval is weighted like the estimate and excludes the optimistic figure.
+    assert mix["precision_ci"][0] <= mix["precision"] <= mix["precision_ci"][1] < result["precision"]
+    label = pairs["lexical_jaccard"] >= 0.45
+    halves = family_halves(pairs, label, seed=42)
+    unseen = halves["side"] != 0
+    weights, _ = class_weights(label, unseen)
+    expected = component_bootstrap(pairs[unseen], label[unseen], halves["unit"][unseen],
+                                   chosen["near_duplicate"], n_boot=50, weights=weights)
+    assert mix["precision_ci"] == expected["precision_ci"]
     assert result["all_candidate_pairs_in_sample"]["precision"] == pytest.approx(overall)
 
 
@@ -198,3 +210,51 @@ def test_scored_configurations_need_one_non_blank_hash_on_scored_items():
     for values in (["abc", ""], ["abc", None], ["abc", "def"]):
         with pytest.raises(SystemExit):
             scored_configurations(pd.DataFrame({"o:id": ["1", "2"], "h": values}), pairs, "h")
+
+
+def test_weighted_interval_uses_the_weights():
+    """Every unit holds one selected positive and one selected negative, so each
+    replicate has the same rates: 1/2 raw, 1/(1+3) with negatives weighted 3."""
+    pairs = pd.DataFrame({"cosine": [0.99] * 40})
+    label = pd.Series([True, False] * 20)
+    units = pd.Series([f"u{i // 2}" for i in range(40)])
+    raw = component_bootstrap(pairs, label, units, 0.97, n_boot=20)
+    weighted = component_bootstrap(pairs, label, units, 0.97, n_boot=20, weights=label.map({True: 1.0, False: 3.0}))
+    assert raw["precision_ci"] == [0.5, 0.5]
+    assert weighted["precision_ci"] == [0.25, 0.25]
+    assert raw["recall_ci"] == weighted["recall_ci"] == [1.0, 1.0]
+
+
+def test_bootstrap_units_are_families_or_the_smaller_item_id():
+    pairs = pd.DataFrame({"id_a": ["1", "1", "2", "7"], "id_b": ["2", "3", "3", "8"]})
+    halves = family_halves(pairs, pd.Series([False, False, False, True]), seed=42)
+    assert halves["unit"].tolist() == ["pair:1", "pair:1", "pair:2", "family:7"]
+
+
+def test_command_writes_the_curve_the_choice_and_the_configuration(tmp_path, monkeypatch, capsys):
+    rows = []
+    for i in range(60):  # 60 reprint couples, each also listing a thematic neighbour
+        text = " ".join(f"mot{i}x{k}" for k in range(12))
+        thematic = (i + 1) % 60
+        rows.append({"o:id": f"{i}a", "OCR": text, "related_articles": f"{i}b:0.9900|{thematic}a:0.8500"})
+        rows.append({"o:id": f"{i}b", "OCR": text, "related_articles": f"{i}a:0.9900"})
+    df = pd.DataFrame(rows).assign(embedding_OCR_config_hash="space-1")
+    source, output = tmp_path / "articles.parquet", tmp_path / "out"
+    df.to_parquet(source, index=False)
+    monkeypatch.setattr("sys.argv", ["similarity_calibration.py", "--input", str(source),
+                                     "--output-dir", str(output), "--bootstrap", "20"])
+    similarity_calibration.main()
+    summary = json.loads((output / "similarity_calibration_summary.json").read_text(encoding="utf-8"))
+    assert summary["embedding_configuration"] == "space-1"
+    assert (summary["scored_pairs"], summary["lexical_duplicates"]) == (120, 60)
+    # Couples sit at 0.99, neighbours at 0.85: the recall cutoff goes up to the
+    # couples, the precision cutoff down to the first grid step above the neighbours.
+    assert summary["chosen_on_calibration_half"] == {"prefilter": 0.99, "near_duplicate": 0.855}
+    assert summary["held_out_half"]["0.99"]["precision"] == summary["held_out_half"]["0.99"]["recall"] == 1.0
+    curve_table = pd.read_csv(output / "similarity_calibration_curve.csv").set_index("threshold")
+    assert curve_table.loc[0.85, "precision"] == 0.5 and curve_table.loc[0.99, "selected"] == 60
+    assert (output / "similarity_calibration.manifest.json").is_file()
+    df.loc[0, "embedding_OCR_config_hash"] = "space-2"
+    df.to_parquet(source, index=False)
+    with pytest.raises(SystemExit, match="one embedding configuration"):
+        similarity_calibration.main()
