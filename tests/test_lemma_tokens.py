@@ -290,6 +290,29 @@ def test_main_skips_the_push_when_nothing_changes(monkeypatch, tmp_path):
     assert pushed_again == []
 
 
+def test_a_failed_push_keeps_the_cache_and_a_retry_resumes_from_it(monkeypatch, tmp_path):
+    argv = ["--config", "articles", "-y"]
+    _configure_main(monkeypatch, tmp_path, _dataset(["La Jama'at"]), argv)
+    monkeypatch.setattr(lemma._common, "push_dataset", lambda data, **k: False)
+    assert lemma.main() == 1
+    assert len(list(tmp_path.glob("*.sqlite3"))) == 1
+    pushed = _configure_main(monkeypatch, tmp_path, _dataset(["La Jama'at"]), argv)
+    monkeypatch.setattr(lemma, "lemmatise_many", lambda *a, **k: pytest.fail("the cache holds this row"))
+    assert lemma.main() == 0
+    assert pushed[0][0]["lemma_text"][:] == ["la jama'at"]
+    assert not list(tmp_path.glob("*.sqlite3"))
+
+
+def test_a_declined_full_recompute_changes_nothing(monkeypatch, tmp_path):
+    ds = _dataset(["texte"]).add_column("lemma_text", ["ancien"])
+    pushed = _configure_main(monkeypatch, tmp_path, ds, ["--config", "articles", "--update-mode", "all"])
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
+    monkeypatch.setattr(lemma._common.Confirm, "ask", lambda *a, **k: False)
+    monkeypatch.setattr(lemma, "load_spacy_model", lambda name: pytest.fail("cancelled before loading"))
+    assert lemma.main() == 0
+    assert pushed == []
+
+
 def test_dry_run_never_pushes(monkeypatch, tmp_path):
     pushed = _configure_main(monkeypatch, tmp_path, _dataset(["texte"]), ["--config", "articles", "--dry-run", "-y"])
     assert lemma.main() == 0
