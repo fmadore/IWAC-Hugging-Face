@@ -27,19 +27,34 @@ from typing import AbstractSet, Iterable, List
 # 4 = ``n'``/``m'`` before a consonant is a name (``N'diaye``, ``M'BOW``),
 # whatever the case; before a vowel it is the clitic, all-caps headlines
 # included (``N'EST`` → ``n'`` + ``est``).
+# For the next bump: a soft hyphen (U+00AD) still splits the word it sits in
+# (``repentiss\u00adent`` = 2). Dropping it changes stored counts, so it waits for a
+# change that recomputes them anyway; ``LEMMA_LOGIC_VERSION`` has the same note.
 TOKENIZER_VERSION = 4
 
 #: Language labels / codes under which the French elision split applies.
 FRENCH_LANGUAGE_LABELS = frozenset({"Français", "fr", "fra"})
 
-# Typographic apostrophes normalised to ASCII. The transliteration letters
-# U+02BC, U+02BE and U+02BF are letters and stay inside the word as-is.
-_APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "‛": "'",
-                              "′": "'", "＇": "'"})
-_ELIDED_CLITIC_RE = re.compile(r"(qu|jusqu|lorsqu|puisqu|quoiqu|quelqu|[ldjmnstc])'(?=.)")
-# Lexicalised forms whose apostrophe follows a clitic-shaped head but which
-# are one word (``aujourd'hui`` never matches: its head is ``aujourd``).
-_LEXICALISED_APOSTROPHE_WORDS = frozenset({"quelqu'un", "quelqu'une", "quelqu'uns", "quelqu'unes"})
+# French apostrophes: the one definition, shared with ``lemmatize_update_hf.py``.
+# Changing any of these changes stored values, so it needs a bump of both
+# TOKENIZER_VERSION and LEMMA_LOGIC_VERSION.
+#
+#: Typographic apostrophes normalised to ASCII. The transliteration letters
+#: U+02BC, U+02BE and U+02BF are letters and stay inside the word as-is.
+#: The lemmatiser also maps U+201A (the low quote ``‚``); the word counter does
+#: not, and adding it here would change ``nb_mots`` for the rows that hold one.
+TYPOGRAPHIC_APOSTROPHES = ("\u2019", "\u2018", "\u201b", "\u2032", "\uff07")
+#: Heads elided before a vowel or mute h, without their apostrophe.
+FRENCH_ELIDED_CLITICS = frozenset({
+    "l", "d", "j", "m", "n", "s", "t", "c",
+    "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "quelqu",
+})
+#: Forms whose apostrophe follows a clitic-shaped head but which are one word
+#: (``aujourd'hui`` needs no entry: its head ``aujourd`` is not a clitic).
+LEXICALISED_APOSTROPHE_WORDS = frozenset({"quelqu'un", "quelqu'une", "quelqu'uns", "quelqu'unes"})
+
+_APOSTROPHES = str.maketrans(dict.fromkeys(TYPOGRAPHIC_APOSTROPHES, "'"))
+_ELIDED_CLITIC_RE = re.compile(rf"({'|'.join(sorted(FRENCH_ELIDED_CLITICS))})'(?=.)")
 
 # French elides ne/me (and every other clitic) only before a vowel or a mute
 # h, so ``N'`` or ``M'`` before a consonant cannot be the clitic: it is a West
@@ -123,7 +138,7 @@ def _split_elision(word: str) -> List[str]:
     ``n'``/``m'`` before a consonant is a name and stays whole
     (:func:`begins_with_consonant`)."""
     parts: List[str] = []
-    while word not in _LEXICALISED_APOSTROPHE_WORDS:
+    while word not in LEXICALISED_APOSTROPHE_WORDS:
         match = _ELIDED_CLITIC_RE.match(word)
         if not match:
             break
@@ -136,7 +151,7 @@ def _split_elision(word: str) -> List[str]:
 
 
 def tokenize_words(text: str, language: object = "Français") -> List[str]:
-    """Tokenize raw text into lowercase words (``TOKENIZER_VERSION`` 3).
+    """Tokenize raw text into lowercase words (:data:`TOKENIZER_VERSION`).
 
     For a row whose language includes French (:func:`applies_french_elision`)
     an elided clitic is a token of its own, so ``l'église`` → ``["l'",
@@ -176,4 +191,5 @@ def count_words(text: object, language: object = "Français") -> int:
 __all__ = [
     "simple_tokenize", "tokenize_words", "count_words", "applies_french_elision",
     "language_labels", "TOKENIZER_VERSION", "begins_with_consonant", "NAME_PREFIX_CLITICS",
+    "TYPOGRAPHIC_APOSTROPHES", "FRENCH_ELIDED_CLITICS", "LEXICALISED_APOSTROPHE_WORDS",
 ]

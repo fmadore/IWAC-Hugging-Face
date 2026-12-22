@@ -135,6 +135,92 @@ def test_dry_run_reports_without_running_spacy_or_writing_the_cache(tmp_path, mo
     assert rows["Other language (kept as-is)"] == "1"
 
 
+def _lemmatise(ds, nlp, language, cache_file, **kwargs):
+    kwargs.setdefault("process_choice", "missing")
+    return lemma.lemmatise_dataset(
+        ds, nlp, text_col="OCR", lemma_col="lemma_text", clean_col="lemma_nostop",
+        cache_file=cache_file, language_filter=language, **kwargs,
+    )
+
+
+@pytest.mark.parametrize("mode", ["missing", "all"])
+def test_out_of_scope_rows_lose_lemmas_of_a_foreign_model(fr, tmp_path, monkeypatch, mode):
+    """An Ewé or Arabic row once lemmatised with the French model kept that
+    output for ever: no pass covers the row, so none corrected it."""
+    monkeypatch.setattr(lemma, "console", Console(file=io.StringIO()))
+    ds = _dataset(["Un texte", "Mawu nye lɔlɔ̃", "نص عربي", "Nyawo"], ["Français", "Français", "Français", "Ewé"])
+    ds = _lemmatise(ds, fr, "Français", tmp_path / "a.sqlite3")
+    # Row 1's language is corrected later; row 2 lost its provenance.
+    ds = ds.remove_columns("language").add_column("language", ["Français", "Ewé", "Arabe", "Ewé"])
+    for column in ("lemma_text_config_json", "lemma_text_config_hash", "lemma_text_input_hash"):
+        values = ds[column][:]
+        values[2] = None
+        ds = ds.remove_columns(column).add_column(column, values)
+    ds = ds.add_column("lda_topic_id", [1, 2, 3, 4])
+    out = _lemmatise(ds, fr, "Français", tmp_path / "b.sqlite3", process_choice=mode)
+    assert out["lemma_text"][:] == ["un texte", "", "", ""]
+    assert out["lemma_nostop"][1:] == ["", "", ""]
+    assert out["lemma_text_config_hash"][1:] == [None, None, None]
+    assert out["lda_topic_id"][:] == [1, None, None, 4]
+    assert _lemmatise(out, fr, "Français", tmp_path / "c.sqlite3", process_choice=mode) is None
+
+
+def test_dry_run_counts_the_foreign_lemmas_it_would_clear(fr, tmp_path, monkeypatch):
+    buffer = io.StringIO()
+    monkeypatch.setattr(lemma, "console", Console(file=buffer, width=120))
+    ds = _dataset(["a", "b"], ["Ewé", "Ewé"]).add_column("lemma_text", ["a", ""])
+    assert _lemmatise(ds, fr, "Français", tmp_path / "c.sqlite3", dry_run=True) is None
+    rows = {line.split("│")[1].strip(): line.split("│")[2].strip()
+            for line in buffer.getvalue().splitlines() if line.count("│") == 3}
+    assert rows["Other language, not from its own model (cleared)"] == "1"
+    assert rows["Other language (kept as-is)"] == "1"
+
+
+@pytest.mark.parametrize("mode", ["missing", "all"])
+def test_french_and_english_passes_compose_and_settle(monkeypatch, tmp_path, mode):
+    """French, then English, then either again: nothing left to push."""
+    ds = _dataset(["La Jama'at", "The imam's sermon", "Mawu", "", "Le texte"],
+                  ["Français", "Anglais", "Ewé", "Anglais", "Français|Anglais"])
+    french = ["--config", "references", "--update-mode", mode, "-y"]
+    english = [*french, "--language", "Anglais"]
+    for argv in (french, english):
+        pushed = _configure_main(monkeypatch, tmp_path, ds, argv)
+        assert lemma.main() == 0
+        ds = pushed[0][0]
+    assert ds["lemma_text"][:] == ["la jama'at", "the imam sermon", "", "", ""]
+    for argv in (french, english):
+        pushed = _configure_main(monkeypatch, tmp_path, ds, argv)
+        assert lemma.main() == 0
+        assert pushed == []
+
+
+def test_a_batch_closes_on_total_characters(fr, monkeypatch):
+    """32 full-size chunks in one nlp.pipe batch needed about 10 GB of RAM."""
+    monkeypatch.setattr(lemma, "SPACY_MAX_CHUNK_CHARS", 20)
+    monkeypatch.setattr(lemma, "SPACY_MAX_BATCH_CHARS", 40)
+    seen = []
+
+    class Recording:
+        def pipe(self, items, *, as_tuples, batch_size, n_process):
+            items = list(items)
+            seen.extend((sum(len(t) for t, _ in items[i:i + batch_size]), n_process)
+                        for i in range(0, len(items), batch_size))
+            return fr.pipe(items, as_tuples=as_tuples, batch_size=batch_size)
+
+    texts = ["mot " * 30, "", "court", "deux mots", "imam " * 12, "a", "b", "c"]
+    texts = [text.strip() for text in texts]
+    expected = [lemma.lemmatise_one(fr, text) for text in texts]
+    assert list(lemma.lemmatise_many(Recording(), iter(texts), batch_size=32)) == expected
+    assert max(chars for chars, _ in seen) <= 40
+    assert len(seen) < 11  # short texts still share a batch
+    seen.clear()
+    assert list(lemma.lemmatise_many(Recording(), iter(texts), batch_size=32, n_process=2)) == expected
+    assert max(chars for chars, _ in seen) <= 40 and {n for _, n in seen} == {2}
+    seen.clear()
+    list(lemma.lemmatise_many(Recording(), iter(["a", "b", "c"]), batch_size=32, n_process=2, longest_text=1))
+    assert len(seen) == 1  # known to be short: no smaller batches
+
+
 def test_sqlite_checkpoints_write_only_new_entries(fr, tmp_path, monkeypatch):
     monkeypatch.setattr(lemma, "console", Console(file=io.StringIO()))
     monkeypatch.setattr(lemma, "CHECKPOINT_EVERY", 2)
@@ -175,10 +261,10 @@ def _configure_main(monkeypatch, tmp_path, ds, argv):
     pushed = []
     monkeypatch.setattr(lemma, "console", Console(file=io.StringIO()))
     monkeypatch.setattr(lemma, "CACHE_DIR", tmp_path)
-    monkeypatch.setattr(lemma, "ensure_hf_token", lambda **kwargs: "offline-placeholder")
-    monkeypatch.setattr(lemma, "load_hub_dataset", lambda *a, **k: ds)
+    monkeypatch.setattr(lemma._common, "ensure_hf_token", lambda **kwargs: "offline-placeholder")
+    monkeypatch.setattr(lemma._common, "load_hub_dataset", lambda *a, **k: ds)
     monkeypatch.setattr(lemma, "load_spacy_model", lambda name: spacy.blank(name[:2]))
-    monkeypatch.setattr(lemma, "push_dataset", lambda data, **k: pushed.append((data, k)) or True)
+    monkeypatch.setattr(lemma._common, "push_dataset", lambda data, **k: pushed.append((data, k)) or True)
     monkeypatch.setattr("sys.argv", ["lemma", *argv])
     return pushed
 
