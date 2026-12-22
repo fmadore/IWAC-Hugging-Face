@@ -445,17 +445,20 @@ def test_prevalence_resolves_the_periodical_bundle_by_default(fitted_model, tmp_
 # ── Reviewed topic-model exclusions ────────────────────────────────
 
 
-def test_exclusion_registry_lists_the_islam_info_issues():
+def test_exclusion_registry_lists_the_reviewed_rows():
     from iwac_pipeline.processing.lda_topic_modeling.constants import (
         TOPIC_MODEL_EXCLUSIONS, topic_model_exclusions,
     )
 
-    assert set(TOPIC_MODEL_EXCLUSIONS) == {"publications"}
+    assert set(TOPIC_MODEL_EXCLUSIONS) == {"articles", "publications"}
     registry = topic_model_exclusions("publications")
     assert sorted(registry) == ["23717", "23757", "24190", "24233", "24234", "24635", "25285", "25286",
                                 "25287", "25288", "25289", "25290"]
     assert all("tabular lists of pilgrims' names" in reason for reason in registry.values())
-    assert topic_model_exclusions("articles") == {}
+    press = topic_model_exclusions("articles")
+    assert sorted(press) == ["116399", "116424", "116425", "116426", "116427"]
+    assert all("flight list" in reason for reason in press.values())
+    assert topic_model_exclusions("references") == {}
     registry.clear()  # a copy: callers cannot edit the registry
     assert len(topic_model_exclusions("publications")) == 12
 

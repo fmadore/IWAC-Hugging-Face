@@ -57,6 +57,14 @@ DOMAIN_STOPWORDS = {
     # - oette - page_islam_info - al_bayane"). Not a word; no compounds.
     "oette",
 
+    # Label review of 2026-12-22. Vendor stamp on every page of e-books
+    # ("ProQuest Ebook Central", 1,163 times in 11 English references), and the
+    # civil-service number (matricule) of appointment lists, which glued
+    # surnames into labels (ouedraogo_mle, 800 times in the press). Neither
+    # anchors a domain compound. NOT listed: "ae", the lemma of AES (Alliance
+    # des États du Sahel: sahel_ae, pays_ae, biométrique_ae).
+    "proquest", "ebook", "mle",
+
     # Corrupted PDF text layer, not Arabic-language content. Three reference
     # items (o:id 5315, 12709 — the same title twice — and 15722) carry
     # thousands of repetitions of an injected Arabic anti-virus notice
@@ -206,6 +214,12 @@ FRAGMENT_STOPWORDS = {
     "page",  # "suite page 4" apparatus; keeps page_facebook
     "lo",    # OCR fragment in Islam Info 2005-2013 (#62); keeps lo_angeles
 
+    # Label review of 2026-12-22: broken or abbreviated words, noise alone.
+    "mad",   # "Muham-mad", "Ah-mad" split in the scan; keeps mad_lobbo
+             # (Ahmad Lobbo, 608 occurrences in English references)
+    "ch",    # chapter, flight-list code; keeps ch_chaytâni (ash-Shaytan)
+    "bi", "di",  # transliteration and passport-office fragments; bi_iznihi
+
     # Titles, organisations, places of worship
     "grand",          # grand_imam, grand_mosquée, grand_marabout
     "mondial",        # ligue_islamique_mondial
@@ -269,6 +283,11 @@ JUNK_COMPOUND_STOPWORDS = {
     "page_islam_info",
     "sanogo_abou_amirat",
     "heure_heure_heure_heure",
+    # Issue date line ("N° 110 du Mercredi 05 au Mardi 11 Décembre 2007", 52
+    # issues) and page-turn notes, in three periodical labels of bundle
+    # lda-sha256:67fee29d... (2026-12-22).
+    "islam_info_mercredi_mardi",
+    "suite_page", "page_page",
     "university_press",
     "indiana_university_press",
 
@@ -539,6 +558,9 @@ LANGUAGE_PRE_PHRASE_ADDITIONS: dict[str, frozenset[str]] = {
         "cette", "ces", "leur", "leurs", "nous", "vous", "entre", "comme", "mais", "aussi",
         "d'un", "d'une", "l'un", "l'une", "c'est", "n'est", "qu'il", "qu'elle",
         "contre",  # a fragment for French models only
+        # Split "were"/"there" ("w ere", 1,099 times) and the citation verb
+        # "edited by" (86 of 259 documents; no occurrence in the press).
+        "ere", "edit",
     }),
 }
 
@@ -814,7 +836,10 @@ _PILGRIM_LISTS = (
     "Islam Info issue whose text is mostly tabular lists of pilgrims' names; "
     "these lists form a spurious name-list topic (topic 18 of periodical bundle lda-sha256:bd68e625...)"
 )
+_FLIGHT_LISTS = "Hajj flight list of one travel agency: a table of names, not prose"
 TOPIC_MODEL_EXCLUSIONS: dict[str, dict[str, str]] = {
+    # Label review of 2026-12-22: they fed two mixed press topics.
+    "articles": {oid: _FLIGHT_LISTS for oid in ("116399", "116424", "116425", "116426", "116427")},
     "publications": {
         oid: _PILGRIM_LISTS
         for oid in ("23757", "24190", "24233", "24234", "24635", "25286", "25287", "25289",

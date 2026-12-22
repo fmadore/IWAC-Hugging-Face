@@ -163,8 +163,8 @@ apparatus, which is how `oxford`/`indiana`/`press` were cleared and why
 **Some rows are excluded from topic modelling on purpose.**
 `TOPIC_MODEL_EXCLUSIONS` (`lda_topic_modeling/constants.py`) holds twelve
 `publications` rows, Islam Info issues whose text is mostly tabular lists of
-pilgrims' names; they formed a spurious name-list topic. They stay in the
-dataset and stay public, but fits skip them and prediction gives them null
+pilgrims' names; they formed a spurious name-list topic. It also holds five
+`articles` rows, Hajj flight lists. All stay in the dataset, but fits skip them and prediction gives them null
 topic columns (keeping `lda_model_name`). Keep them excluded unless the lists
 are removed from their text. See `docs/lda-model-bundles.md`.
 

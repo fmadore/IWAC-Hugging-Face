@@ -291,3 +291,27 @@ class TestIssue42Tiers:
 
         others = DOMAIN_STOPWORDS | POST_PHRASE_STOPWORDS | LDA_GEO_STOPWORDS | LDA_GENERIC_STOPWORDS
         assert LABEL_ONLY_STOPWORDS.isdisjoint(others)
+
+
+class TestLabelReview20261222:
+    """Noise found in the labels of the 2026-12 models, each in its tier."""
+
+    def test_stamps_go_before_phrasing_and_split_words_after(self):
+        for language in ("Français", "Anglais"):
+            stopwords = modeling_stopwords(language)
+            assert {"proquest", "ebook", "mle"} <= stopwords
+            # Stripped earlier, they would cost mad_lobbo, ch_chaytâni, bi_iznihi.
+            assert not {"mad", "ch", "bi", "di"} & stopwords
+        assert {"mad", "ch", "bi", "di"} <= FRAGMENT_STOPWORDS
+
+    def test_english_only_entries_leave_french_alone(self):
+        assert {"ere", "edit"} <= modeling_stopwords("Anglais")
+        assert not {"ere", "edit"} & modeling_stopwords("Français")
+
+    def test_apparatus_compounds_go_whole(self):
+        assert {"islam_info_mercredi_mardi", "suite_page", "page_page"} <= JUNK_COMPOUND_STOPWORDS
+
+    def test_sahel_alliance_is_kept(self):
+        # "ae" is the lemma of AES, the Alliance des États du Sahel.
+        for language in ("Français", "Anglais"):
+            assert "ae" not in modeling_stopwords(language) | FRAGMENT_STOPWORDS
