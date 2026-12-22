@@ -54,6 +54,17 @@ the site redirects to the identifier form: `iwac_url` is never in
 `/s/afrique_ouest/item/<o:id>` links in published revisions still answer a 301.
 `iwac_url` is not a `DERIVED_FROM` source, so a changed URL clears no computed
 column on upload.
+Omeka responses are cached for 24 hours below the workspace. A class listing is
+cached whole, and only after its length matched the total Omeka reports; its
+pages are never cached separately, because pages of different ages do not add up
+to one listing: a deletion between two runs could keep the deleted item and
+skip a live one while the count still matched. A cached listing whose length no
+longer matches is fetched again. `--no-cache` bypasses the cache; use it after
+editing items on Omeka within the last day.
+
+A fetch that returns no items at all exits non-zero and leaves the Hub
+untouched, and an empty class in a multi-class subset is reported.
+
 The Hugging Face token (`HF_TOKEN`, else the cached login, else an interactive
 login) is resolved before the Omeka fetch, dry runs included, because even a dry
 run reads the authenticated Hub baseline; a missing token fails in seconds
@@ -108,6 +119,12 @@ Two published aggregates follow the same visibility rule:
   neighbour. The public projection strips any neighbour entry naming an
   unpublished ID, and validation refuses one that remains
   (`NEIGHBOUR_ID_COLUMNS` in `iwac_common/write_policy.py`).
+
+Omeka marks a *value* public or private, not the record it links to, so a public
+`subject` can carry the title and ID of an authority that is itself private.
+`publish_public.py` reports such links (`*_ids` naming a private `index` row)
+before publishing. It does not mask them: whether to hide the link or open the
+record is a rights decision to make on Omeka.
 
 Old datasets do not have sufficient parent/property visibility metadata. Run
 authenticated ingestion for all subsets before the first publication with the
@@ -169,6 +186,23 @@ was retained, replay may clear it again. Resolve pending ingest queues before
 running expensive enrichment, and retain the state directory across hosts or
 use the default automatic invalidation so recovery does not depend on copying
 local state.
+
+## Authorities the index does not hold
+
+The `index` upload fetches authorities by resource class. A record without one
+is never fetched, although content rows can link to it. Its `*_ids` then resolve
+to no index row, and its occurrences count towards no `frequency`; when it
+duplicates an indexed authority, that one's frequency is too low. The upload
+lists these IDs with their item counts (2,738 in December 2026). They are not
+joined by title, which would merge homonyms such as initials: give the record a
+class on Omeka, or merge the duplicate.
+
+## Deleted rows
+
+An upload removes Hub rows that a complete Omeka fetch no longer contains. A
+loss above 5 % trips the shrink guard; any smaller one is listed by ID, because
+the rows go with their embeddings, lemmas and other computed values. They
+remain in the Hub history at the baseline revision named in the message.
 
 ## Deleted references
 
