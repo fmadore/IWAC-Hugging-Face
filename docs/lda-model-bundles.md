@@ -23,6 +23,36 @@ not a fully recovered historical instrument. Changed reconstructed settings
 produce a new legacy identity.
 Refitting is the route to a complete frozen bundle.
 
+## Where the models are stored
+
+The current bundles are kept in the **private** Hugging Face model repository
+[`fmadore/iwac-lda-models`](https://huggingface.co/fmadore/iwac-lda-models), one
+folder per model root. `lda_model*/` is gitignored, so a fresh clone has no
+models: **download them before `--mode predict` or `iwac-analyze topics`**. A
+download is not automatic. From the root of the checkout:
+
+```bash
+.venv/bin/python -m dotenv run -- .venv/bin/hf download fmadore/iwac-lda-models --include "lda_model*" --local-dir .
+```
+
+`dotenv run` passes `HF_TOKEN` from `.env`, which `hf` does not read by itself;
+without a token that can read the repository, it answers "not found". Keep
+`--local-dir`: the default cache stores symlinks, which the bundle check refuses.
+The command replaces each root's `current.json`, so upload a newer local fit
+first.
+
+After every fit that is pushed to the dataset, upload that model root, or the
+topics on the Hub will name a model no other machine has:
+
+```bash
+.venv/bin/python -m dotenv run -- .venv/bin/hf upload fmadore/iwac-lda-models lda_model lda_model --exclude "trials/*" --exclude "predictions/*" --exclude "sweeps/*"
+```
+
+Repeat with `lda_model_publications`, `lda_model_references` or
+`lda_model_references_en` in both places. The repository must stay private, and
+the bundles must never be committed to this public Git repository: their
+vocabularies, phrase models and boilerplate lists derive partly from private OCR.
+
 ## One model root per subset and language
 
 Without `--model-path`, a run uses the model root its preset names in

@@ -168,6 +168,13 @@ dataset and stay public, but fits skip them and prediction gives them null
 topic columns (keeping `lda_model_name`). Keep them excluded unless the lists
 are removed from their text. See `docs/lda-model-bundles.md`.
 
+**LDA models live in the private Hub repo `fmadore/iwac-lda-models`**, not in
+Git (`lda_model*/` is ignored). On a machine without them, download them before
+predicting; do not refit to fill in missing rows, since a refit renumbers every
+topic. Upload the model root after every pushed fit. Never commit bundles or make
+that repo public: they derive partly from private OCR. Commands:
+`docs/lda-model-bundles.md`, "Where the models are stored".
+
 **A model root belongs to one subset and language.** A subset without a preset
 needs `--model-path`; a fit refuses a root holding another model and prediction
 refuses a bundle trained on another subset. `--no-push` (implied by

@@ -231,6 +231,8 @@ articles = load_dataset(
 
 LDA fits produce hash-verified immutable bundles with frozen preprocessing. `lda_model_name` contains `lda-sha256:<digest>`; topic IDs have meaning only within that identity. See the [model bundle contract](docs/lda-model-bundles.md).
 
+**The fitted models are not in this repository.** They are stored in the private Hugging Face model repository `fmadore/iwac-lda-models`, because they derive partly from text that is not public. Download them before running `iwac-process lda --mode predict` or `iwac-analyze topics` on a new clone: see [where the models are stored](docs/lda-model-bundles.md#where-the-models-are-stored).
+
 Sentiment consensus is generation-specific and records its instrument fingerprint. Topic sentiment computes the selected panel from its raw annotations; ordinal medians and category shares are primary, with equal-spacing means marked explicitly. Constant-label agreement is undefined rather than reported as perfect reliability. Topic trends are descriptive by default; optional inferential assumptions are recorded, and outlet-cluster bootstrap intervals condition on the observed collection and model.
 
 Report runs archive **complete output bytes**, hashes, arguments, dataset revision, environment versions and code state under `analyses/output/runs/<run-id>/`. Latest filenames remain convenient pointers; earlier runs are retained. A dirty checkout records its tracked diff and names of untracked files, not their contents, so use a clean commit for a fully reconstructible publication run.
