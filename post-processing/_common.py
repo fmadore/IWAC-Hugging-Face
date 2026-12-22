@@ -55,10 +55,10 @@ _DEFAULT_CONFIGS: List[str] = ["articles", "publications", "documents"]
 # Source fallback is only for running the historical scripts without installing.
 _SOURCE_ROOT = Path(__file__).resolve().parent.parent
 try:
-    from iwac_common.paths import workspace_root
+    from iwac_common.paths import sha256_file, workspace_root
 except ImportError:
     sys.path.insert(0, str(_SOURCE_ROOT))
-    from iwac_common.paths import workspace_root
+    from iwac_common.paths import sha256_file, workspace_root
 
 REPO_ROOT = workspace_root()
 
@@ -115,7 +115,6 @@ def verify_mirror_manifest(
     repository, requested revision, file name and SHA-256 of the file. The
     row count is checked by the caller once the file has been read.
     """
-    import hashlib
     import json
 
     data_dir = data_dir or (REPO_ROOT / "data")
@@ -155,11 +154,7 @@ def verify_mirror_manifest(
         raise FileNotFoundError(
             f"Local mirror not found: {path}. Run data/fetch_datasets.py or use --source hub."
         )
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    if digest.hexdigest() != entry.get("sha256"):
+    if sha256_file(path) != entry.get("sha256"):
         raise RuntimeError(
             f"Local mirror hash mismatch for {path.name}; the refresh may "
             "have been interrupted. Re-run data/fetch_datasets.py."
@@ -337,7 +332,6 @@ def write_run_manifest(
     rather than silently producing incomplete provenance. The returned path is
     still the latest manifest for backward compatibility.
     """
-    import hashlib
     import json
     import platform
     import re
@@ -346,13 +340,6 @@ def write_run_manifest(
     import tempfile
     from importlib import metadata
     from datetime import datetime, timezone
-
-    def sha256(path: Path) -> str:
-        digest = hashlib.sha256()
-        with path.open("rb") as handle:
-            for block in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(block)
-        return digest.hexdigest()
 
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", script):
         raise ValueError("Manifest script name must be a simple filename component")
@@ -400,7 +387,7 @@ def write_run_manifest(
             destination = staging / path.name
             shutil.copy2(path, destination)
             manifest["outputs"][path.name] = {
-                "sha256": sha256(destination), "bytes": destination.stat().st_size,
+                "sha256": sha256_file(destination), "bytes": destination.stat().st_size,
             }
         (staging / "environment.json").write_text(
             json.dumps(environment, sort_keys=True, indent=2) + "\n", encoding="utf-8"
