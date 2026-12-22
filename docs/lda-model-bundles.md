@@ -203,6 +203,11 @@ such a topic again at a 0.30 passage gate. Hors-série #07 (25284) also carries
 lists but is mostly prose, so the passage gate handles it. They must stay
 excluded unless the lists are removed from their text.
 
+Five `articles` rows are excluded since the label review of 2026-12-22: 116399,
+116424, 116425, 116426 and 116427, Hajj flight lists of one travel agency. They
+are tables, not prose, and fed two mixed press topics. The bundle published at
+that date was fitted with them, so its next prediction nulls their topics.
+
 Coherence is a diagnostic, not a universal quality grade. Inspect seed
 stability, alternative preprocessing, representative documents and borderline
 assignments before interpreting a topic historically. These checks do not
