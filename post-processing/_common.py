@@ -983,6 +983,41 @@ def run_column_stage(
     return 0
 
 
+def push_computed_columns(args, values_frame, types: Dict[str, Any], *, token: str,
+                          source_revision: Optional[str], commit_message: str,
+                          console: Console) -> int:
+    """Write the columns a report stage computed (its ``--push`` mode).
+
+    Reloads the subset at the revision the report was computed from, joins
+    ``values_frame`` on ``o:id`` and pushes, unless every cell is already on the
+    Hub. Returns the process exit code.
+    """
+    from iwac_common.enrichment import changed_row_count
+
+    ds = load_hub_dataset(
+        args.repo, args.config, token=token, console=console, revision=source_revision,
+    )
+    updated = add_columns_by_id(ds, values_frame, types=types)
+    changed = changed_row_count(ds, updated, list(types))
+    if not changed:
+        console.print("[green]✓[/green] The Hub already holds these values. Nothing to push.")
+        return 0
+    console.print(f"[blue]→[/blue] Rows that change: [bold]{changed:,}[/bold]")
+    if not push_dataset(
+        updated,
+        repo_id=args.repo,
+        config_name=args.config,
+        token=token,
+        max_shard_size=args.max_shard_size,
+        commit_message=commit_message,
+        console=console,
+        expected_revision=source_revision,
+    ):
+        return 1
+    console.print("[green]✓[/green] Pushed.")
+    return 0
+
+
 def _discard_resume_cache(cache_file: Optional[Path]) -> None:
     if cache_file is not None:
         try:
@@ -1018,6 +1053,7 @@ __all__ = [
     "StageOutcome",
     "compared_outcome",
     "run_column_stage",
+    "push_computed_columns",
     "REPO_ROOT",
     "PRIVATE_REPO_ID",
     "PUBLIC_REPO_ID",

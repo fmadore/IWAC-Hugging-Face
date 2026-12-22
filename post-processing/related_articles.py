@@ -33,7 +33,8 @@ The default run is report-only: the column is written to
 near-duplicate report. Use --push to add the column to the Hub dataset
 (requires --source hub so row alignment matches the live data). The commit
 message and the run manifest record the embedding configuration hash and
-top-k that produced the column.
+top-k that produced the column. Nothing is pushed when the Hub already holds
+the same column.
 
 Usage
 -----
@@ -56,13 +57,11 @@ from _common import (  # noqa: E402
     PRIVATE_REPO_ID,
     REPO_ROOT,
     SOURCE_CHOICES,
-    add_columns_by_id,
     ensure_hf_token,
     load_environment,
-    load_hub_dataset,
     load_subset_dataframe,
     normalize_source,
-    push_dataset,
+    push_computed_columns,
     write_run_manifest,
 )
 from iwac_common.write_policy import PublicationPolicyError, strict_public_flag  # noqa: E402
@@ -87,11 +86,12 @@ CONFIG_SETTINGS = {
 # Cosine-only near-duplicate cutoff, and the vector space it was calibrated in.
 # Used only for one count in the printed report ("rows with top-1 >= cutoff"):
 # it filters nothing, and the pushed column and candidate pairs ignore it.
-# Chosen by `iwac-analyze similarity-calibration` on articles (EmbeddingGemma 2,
-# 2026-10) with a per-pair split that let a reprint family sit on both sides,
-# so its held-out precision was optimistic; re-run the calibration (now split
-# by connected component) before citing a figure. Cosine scales differ between models, so any
-# other subset or configuration is reported as uncalibrated.
+# The calibration (`iwac-analyze similarity-calibration`, articles, 2026-11-25
+# and 2026-12-09, split by lexical reprint family) used embedding format 2, the
+# configuration hash below. Format 3 (2026-12-10: other chunk boundaries, unit
+# pooled vectors) has another hash, so its vectors are reported as uncalibrated
+# until the calibration is re-run on them; the cutoff itself is unchanged. The
+# same holds for any other subset, since cosine scales differ between spaces.
 NEAR_DUP_THRESHOLD = 0.97
 NEAR_DUP_CALIBRATION = ("articles", "c0cf10d8be87655367ada20867b3f29b0306f68073a9ec9060f6a2b093898a98")
 
@@ -309,7 +309,7 @@ def main() -> int:
 
     def describe(item_id: str) -> str:
         row = df.iloc[row_of[item_id]]
-        bits = [str(row.get(c, "") or "") for c in context_cols]
+        bits = ["" if pd.isna(row.get(c)) else str(row[c]) for c in context_cols]
         title = bits[0][:45] + ("…" if len(bits[0]) > 45 else "")
         return f"{title} [{' · '.join(b for b in bits[1:] if b)}]"
 
@@ -347,32 +347,16 @@ def main() -> int:
         return 0
 
     console.print("\n[bold cyan]Pushing related-articles column to the Hub...[/bold cyan]")
-    ds = load_hub_dataset(
-        args.repo,
-        args.config,
-        token=token,
-        console=console,
-        revision=source_revision,
-    )
     import pyarrow as pa
 
-    ds = add_columns_by_id(ds, out_frame, types={args.column: pa.string()})
-    if push_dataset(
-        ds,
-        repo_id=args.repo,
-        config_name=args.config,
-        token=token,
-        max_shard_size=args.max_shard_size,
+    return push_computed_columns(
+        args, out_frame, {args.column: pa.string()}, token=token,
+        source_revision=source_revision, console=console,
         commit_message=(
             f"Add '{args.column}' (top-{args.topk} public cosine neighbors from {emb_col}, "
             f"embedding config {embedding_config})"
         ),
-        console=console,
-        expected_revision=source_revision,
-    ):
-        console.print("[green]✓[/green] Pushed.")
-        return 0
-    return 1
+    )
 
 
 if __name__ == "__main__":
