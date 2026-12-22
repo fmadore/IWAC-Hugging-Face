@@ -68,3 +68,14 @@ def test_lda_script_runs_without_the_installed_package_mapping():
     )
     assert result.returncode == 0, result.stderr
     assert Path(result.stdout.strip().splitlines()[-1]).parent == script.parent
+
+
+def test_conftest_refuses_an_install_from_another_checkout(tmp_path):
+    """An editable install made elsewhere would test that checkout's code."""
+    import pytest
+    from conftest import require_own_checkout
+
+    require_own_checkout()
+    require_own_checkout(tmp_path, packages=("iwac_pipeline.not_installed",))
+    with pytest.raises(pytest.UsageError, match="not from this checkout"):
+        require_own_checkout(tmp_path)

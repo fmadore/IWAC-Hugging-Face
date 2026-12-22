@@ -9,6 +9,7 @@ matches the lock.
 from __future__ import annotations
 
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -88,3 +89,30 @@ def test_ci_ruff_pin_matches_lock():
     assert lock, "requirements-lock.txt does not pin ruff"
     assert ci, ".github/workflows/ci.yml does not pin ruff"
     assert set(ci) == {lock.group(1)}, f"CI installs ruff {ci}, the lock pins {lock.group(1)}"
+
+
+CI = ROOT / ".github" / "workflows" / "ci.yml"
+
+
+def test_core_coverage_floor_is_the_same_everywhere():
+    floor = re.search(r'"--core-min", type=float, default=(\d+)', (ROOT / "scripts" / "check_coverage.py").read_text(encoding="utf-8"))
+    assert floor
+    for path in (CI, ROOT / "CONTRIBUTING.md"):
+        assert set(re.findall(r"--core-min (\d+)", path.read_text(encoding="utf-8"))) == {floor.group(1)}, path.name
+    for path in (README, ROOT / "CONTRIBUTING.md"):
+        assert f"{floor.group(1)}%" in path.read_text(encoding="utf-8"), path.name
+
+
+def test_ci_runs_pull_requests_once_and_only_the_latest_leg_weekly():
+    yaml = pytest.importorskip("yaml")
+    workflow = yaml.safe_load(CI.read_text(encoding="utf-8"))
+    triggers = workflow[True]  # YAML 1.1 reads the key `on` as a boolean
+    assert triggers["push"] == {"branches": ["main"]} and "pull_request" in triggers and triggers["schedule"]
+    jobs = workflow["jobs"]
+    weekly, full = (json.loads(block) for block in
+                    re.findall(r"'(\[.*?\])'", jobs["tests"]["strategy"]["matrix"]["include"], re.DOTALL))
+    assert [leg["dependencies"] for leg in weekly] == ["latest-supported"]
+    assert len(full) == 4 and weekly[0] in full
+    assert [leg["coverage_artifact"] for leg in full].count(True) == 1
+    for name, job in jobs.items():
+        assert name == "tests" or job["if"] in ("github.event_name != 'schedule'", "github.event_name == 'pull_request'")
