@@ -60,6 +60,48 @@ def series(df: pd.DataFrame, column: str) -> pd.Series:
     return df[column] if column in df else pd.Series(None, index=df.index, dtype=object)
 
 
+def normalize_authority_id(value) -> str:
+    """CSV numeric coercion must not turn the authority key 12 into '12.0'."""
+    if value is None or pd.isna(value):
+        return ""
+    text = str(value).strip()
+    try:
+        number = float(text)
+        if math.isfinite(number) and number.is_integer():
+            return str(int(number))
+    except ValueError:
+        pass
+    return text
+
+
+def outlet_keys(df: pd.DataFrame, *, scope_titles: bool = True) -> pd.Series:
+    """Outlet identity per row, one key per newspaper; NA when a row names none.
+
+    The key is the ``newspaper_ids`` value. A row without one takes the ID that
+    the same title carries elsewhere in the same country, if that is a single
+    ID, so a partly linked newspaper is not counted as two outlets. Otherwise
+    the key is the title, prefixed by the country unless ``scope_titles`` is
+    false (for callers that already group by country).
+    """
+    ids = series(df, "newspaper_ids").map(normalize_authority_id)
+    titles = series(df, "newspaper").map(string)
+    countries = series(df, "country").map(string)
+    known: dict[tuple[str, str], set[str]] = {}
+    for country, title, outlet in zip(countries, titles, ids):
+        if title and outlet:
+            known.setdefault((country, title), set()).add(outlet)
+
+    def key(country, title, outlet):
+        if outlet or not title:
+            return outlet or None
+        candidates = known.get((country, title), ())
+        if len(candidates) == 1:
+            return next(iter(candidates))
+        return f"{country}|{title}" if scope_titles else title
+
+    return pd.Series([key(*row) for row in zip(countries, titles, ids)], index=df.index, dtype=object)
+
+
 def point_years(values) -> tuple[pd.Series, pd.Series]:
     """``(year, precision)`` under the one dating rule shared by all analyses.
 

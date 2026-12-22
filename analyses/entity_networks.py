@@ -54,7 +54,8 @@ import pandas as pd
 try:
     from iwac_pipeline.analyses._research import (
         OUTPUT_DIR, add_input_args, apply_ids_filter, date_exclusions, in_window, load_companion,
-        load_input, load_subset_dataframe, point_years, save_reports, write_run_manifest,
+        load_input, load_subset_dataframe, normalize_authority_id, point_years, save_reports,
+        write_run_manifest,
     )
 except ModuleNotFoundError as exc:
     if not (exc.name or "").startswith("iwac_pipeline"):
@@ -62,7 +63,8 @@ except ModuleNotFoundError as exc:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from _research import (  # noqa: E402
         OUTPUT_DIR, add_input_args, apply_ids_filter, date_exclusions, in_window, load_companion,
-        load_input, load_subset_dataframe, point_years, save_reports, write_run_manifest,
+        load_input, load_subset_dataframe, normalize_authority_id, point_years, save_reports,
+        write_run_manifest,
     )
 
 from rich import box  # noqa: E402
@@ -84,21 +86,6 @@ def split_subjects(raw) -> Set[str]:
     if raw is None or (not isinstance(raw, (list, tuple, set)) and pd.isna(raw)):
         return set()
     return {s.strip() for s in str(raw).split("|") if s.strip()}
-
-
-
-def normalize_authority_id(value) -> str:
-    """CSV numeric coercion must not turn the authority key 12 into '12.0'."""
-    if value is None or pd.isna(value):
-        return ""
-    text = str(value).strip()
-    try:
-        number = float(text)
-        if math.isfinite(number) and number.is_integer():
-            return str(int(number))
-    except ValueError:
-        pass
-    return text
 
 
 def authority_lookups(index: pd.DataFrame):
