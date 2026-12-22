@@ -96,19 +96,13 @@ sys.path.insert(0, _THIS_DIR)
 sys.path.insert(0, os.path.dirname(_THIS_DIR))
 from _common import (  # noqa: E402
     load_environment,
-    confirm_full_recompute,
     PRIVATE_REPO_ID,
     add_update_mode_args,
-    ensure_hf_token,
-    load_hub_dataset,
+    compared_outcome,
     map_with_progress,
-    print_dry_run_panel,
-    push_dataset,
     reorder_columns_after,
-    resolve_config,
-    resolve_update_mode,
+    run_column_stage,
 )
-from iwac_common.enrichment import changed_row_count  # noqa: E402
 
 # The shared loader honours IWAC_ENV_FILE; loading the checkout's .env a
 # second time would backfill keys a scratch env file leaves unset.
@@ -363,86 +357,33 @@ def main() -> int:
         )
         return 1
 
-    token = ensure_hf_token(console=console)
-    config_name = resolve_config(
-        args.repo, token=token, cli_config=args.config, restrict_to=HIJRI_SUBSETS, console=console
-    )
-    console.print(f"[green]→[/green] Subset: [bold]{config_name}[/bold]")
-    update_mode = resolve_update_mode(args, console=console)
-    console.print(f"[green]✓[/green] Update mode: [cyan]{update_mode}[/cyan]")
-
-    ds = load_hub_dataset(args.repo, config_name, token=token, console=console)
-    source_revision = getattr(ds, "_iwac_source_revision", None)
-
-    if SOURCE_COLUMN not in ds.column_names:
-        console.print(f"[red]✗[/red] '{SOURCE_COLUMN}' is missing from this subset — nothing to convert.")
-        return 1
-
-    already = [c for c in HIJRI_COLUMNS if c in ds.column_names]
-    if already and not confirm_full_recompute(args, update_mode, ", ".join(already)):
-        console.print("[yellow]ℹ[/yellow] Cancelled; existing values kept.")
-        return 0
-
     from datasets import Value
 
-    before = ds
-
-    # Declared nullable int64: an imprecise date has no lunar day, and that
-    # absence stays a null rather than becoming a 0 that charts would plot.
-    # Declaring the type (instead of round-tripping the whole subset through
-    # pandas) also leaves every other column's type untouched.
-    ds = map_with_progress(
-        ds,
-        lambda batch: add_hijri_batch(batch, update_mode=update_mode),
-        description="[cyan]Converting pub_date to Umm al-Qura",
-        console=console,
-        output_types={col: Value("int64") for col in HIJRI_COLUMNS},
-    )
-    ds = reorder_columns_after(ds, HIJRI_COLUMNS, SOURCE_COLUMN, console=console)
-
-    report(ds.select_columns([SOURCE_COLUMN, *HIJRI_COLUMNS]).to_pandas(), config_name)
-    changed = changed_row_count(before, ds, HIJRI_COLUMNS)
-    console.print(f"[blue]→[/blue] Rows whose Hijri date changes: [bold]{changed:,}[/bold]")
-
-    if args.dry_run:
-        print_dry_run_panel(
-            repo_id=args.repo,
-            config_name=config_name,
-            n_rows=len(ds),
-            extra=f"[dim]Columns: {', '.join(HIJRI_COLUMNS)} · rows that would change: {changed:,}[/dim]",
+    def compute(ds, config_name: str, update_mode: str):
+        # Declared nullable int64: an imprecise date has no lunar day, and that
+        # absence stays a null rather than becoming a 0 that charts would plot.
+        # Declaring the type (instead of round-tripping the whole subset through
+        # pandas) also leaves every other column's type untouched.
+        converted = map_with_progress(
+            ds,
+            lambda batch: add_hijri_batch(batch, update_mode=update_mode),
+            description="[cyan]Converting pub_date to Umm al-Qura",
             console=console,
+            output_types={col: Value("int64") for col in HIJRI_COLUMNS},
         )
-        return 0
-    if not changed:
-        console.print("[green]✓[/green] Every Hijri date is already current. Nothing to push.")
-        return 0
+        converted = reorder_columns_after(converted, HIJRI_COLUMNS, SOURCE_COLUMN, console=console)
+        report(converted.select_columns([SOURCE_COLUMN, *HIJRI_COLUMNS]).to_pandas(), config_name)
+        return compared_outcome(ds, converted, HIJRI_COLUMNS, console=console)
 
-    ok = push_dataset(
-        ds,
-        repo_id=args.repo,
-        config_name=config_name,
-        token=token,
-        commit_message=(
+    return run_column_stage(
+        args, console=console, subsets=HIJRI_SUBSETS, source_column=SOURCE_COLUMN,
+        outputs=HIJRI_COLUMNS, compute=compute,
+        commit_message=lambda config_name, update_mode: (
             f"Add/update Hijri date columns ({', '.join(HIJRI_COLUMNS)}) "
             f"converted from {SOURCE_COLUMN} with hijridate {hijridate_version()} "
             f"(Umm al-Qura) — config: {config_name}, mode: {update_mode}"
         ),
-        console=console,
-        expected_revision=source_revision,
     )
-    if ok:
-        console.print(
-            Panel(
-                f"[green]✓[/green] {', '.join(HIJRI_COLUMNS)} written for [bold]{config_name}[/bold]\n"
-                f"[dim]Rows: {len(ds):,} · Repository: {args.repo}\n"
-                "Remember: the public dataset only changes when "
-                "post-processing/publish_public.py is re-run.[/dim]",
-                title="[bold green]Done[/bold green]",
-                border_style="green",
-            )
-        )
-        return 0
-    return 1
 
 
 if __name__ == "__main__":

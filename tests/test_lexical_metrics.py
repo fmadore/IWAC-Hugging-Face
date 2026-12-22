@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+import _common
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -175,6 +177,15 @@ class TestReadabilityEvidence:
         after = config_fingerprint(lex.metric_settings(50)["Lisibilite_OCR"])
         assert before != after
 
+    def test_the_syllable_dictionary_version_is_part_of_the_configuration(self):
+        """textstat reads French syllables from pyphen's dictionaries, so a new
+        pyphen can change a score while textstat stays the same."""
+        from importlib.metadata import version
+
+        settings = lex.metric_settings(50)
+        assert settings["Lisibilite_OCR"]["pyphen"] == version("pyphen")
+        assert "pyphen" not in settings["Richesse_Lexicale_OCR"]
+
     def test_score_does_not_depend_on_textstat_global_language(self):
         import textstat
 
@@ -209,9 +220,9 @@ class TestStageWiring:
             "o:id": ["1"], "OCR": [TestReadabilityLanguageGate.FRENCH], "language": ["Français"],
         })}
         monkeypatch.setattr(lex, "console", Console(file=io.StringIO()))
-        monkeypatch.setattr(lex, "ensure_hf_token", lambda **kwargs: "offline-placeholder")
-        monkeypatch.setattr(lex, "load_hub_dataset", lambda *a, **k: state["ds"])
-        monkeypatch.setattr(lex, "push_dataset", lambda ds, **k: pushed.append(ds) or True)
+        monkeypatch.setattr(_common, "ensure_hf_token", lambda **kwargs: "offline-placeholder")
+        monkeypatch.setattr(_common, "load_hub_dataset", lambda *a, **k: state["ds"])
+        monkeypatch.setattr(_common, "push_dataset", lambda ds, **k: pushed.append(ds) or True)
         argv = ["--config", "articles", "--update-mode", "missing"]
         assert lex.main(argv) == 0
         assert len(pushed) == 1
