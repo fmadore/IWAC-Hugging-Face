@@ -1,5 +1,6 @@
 import pytest
 
+import _common
 import calculate_hijri_dates as hijri
 from calculate_hijri_dates import (
     HIJRI_COLUMNS,
@@ -202,9 +203,9 @@ class TestStageWiring:
         pushed = []
         state = {"ds": dataset}
         monkeypatch.setattr(hijri, "console", Console(file=io.StringIO()))
-        monkeypatch.setattr(hijri, "ensure_hf_token", lambda **kwargs: "offline-placeholder")
-        monkeypatch.setattr(hijri, "load_hub_dataset", lambda *a, **k: state["ds"])
-        monkeypatch.setattr(hijri, "push_dataset", lambda ds, **k: pushed.append((ds, k)) or True)
+        monkeypatch.setattr(_common, "ensure_hf_token", lambda **kwargs: "offline-placeholder")
+        monkeypatch.setattr(_common, "load_hub_dataset", lambda *a, **k: state["ds"])
+        monkeypatch.setattr(_common, "push_dataset", lambda ds, **k: pushed.append((ds, k)) or True)
         monkeypatch.setattr("sys.argv", ["hijri", *argv])
         return pushed, state
 

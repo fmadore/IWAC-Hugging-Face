@@ -2,6 +2,7 @@
 
 from datasets import Dataset, Value
 
+import _common
 import calculate_word_count as wc
 from _common import map_with_progress
 from iwac_common.text_utils import count_words
@@ -70,9 +71,9 @@ def test_main_skips_a_push_that_changes_nothing(monkeypatch):
     pushed = []
     state = {"ds": Dataset.from_dict({"o:id": ["1"], "OCR": ["l'imam"], "language": ["Français"]})}
     monkeypatch.setattr(wc, "console", Console(file=io.StringIO()))
-    monkeypatch.setattr(wc, "ensure_hf_token", lambda **kwargs: "offline-placeholder")
-    monkeypatch.setattr(wc, "load_hub_dataset", lambda *a, **k: state["ds"])
-    monkeypatch.setattr(wc, "push_dataset", lambda ds, **k: pushed.append((ds, k)) or True)
+    monkeypatch.setattr(_common, "ensure_hf_token", lambda **kwargs: "offline-placeholder")
+    monkeypatch.setattr(_common, "load_hub_dataset", lambda *a, **k: state["ds"])
+    monkeypatch.setattr(_common, "push_dataset", lambda ds, **k: pushed.append((ds, k)) or True)
     monkeypatch.setattr("sys.argv", ["wc", "--config", "articles", "-y"])
     assert wc.main() == 0
     ds, kwargs = pushed[0]

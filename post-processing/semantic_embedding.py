@@ -29,6 +29,10 @@ filename embeds the repository and a fingerprint of the configuration, and each
 entry carries a hash of its row's text, title and chunking, so a changed row is
 embedded afresh. ``--fresh-cache`` discards the cache explicitly.
 
+The rows to compute are planned before the encoder is loaded, so a run with
+nothing to embed never loads it. ``--dry-run`` stops at that plan: it embeds
+and caches nothing.
+
 When no vector or provenance cell would change (and no retired column needs
 removing), nothing is pushed: the run says so and exits successfully.
 
@@ -70,6 +74,7 @@ from _common import (  # noqa: E402
     PRIVATE_REPO_ID,
     add_update_mode_args,
     choose_config,
+    confirm_full_recompute,
     display_text_stats,
     ensure_hf_token,
     load_environment,
@@ -82,7 +87,7 @@ from _common import (  # noqa: E402
 from iwac_common.schema import SUBSETS  # noqa: E402
 from iwac_common.paths import workspace_root  # noqa: E402
 from iwac_common.enrichment import (  # noqa: E402
-    compatible_rows, config_fingerprint, invalidate_columns, provenance_columns, set_provenance,
+    Provenance, compatible_rows, config_fingerprint, invalidate_columns, set_provenance,
 )
 from _embedding_utils import (  # noqa: E402
     average_embeddings,
@@ -96,7 +101,7 @@ from _embedding_utils import (  # noqa: E402
     save_cache,
 )
 from _embedding_columns import (  # noqa: E402
-    changed_columns, column_vectors, same_vector, set_embedding_column,
+    changed_columns, column_vectors, same_vector, set_embedding_column, start_encoder,
 )
 from _gemma_encoder import (  # noqa: E402
     DIMENSION,
@@ -168,12 +173,9 @@ RETIRED_COLUMNS = {
 
 def drop_retired_columns(ds, config_name: str):
     """Remove retired vectors and their provenance; return (dataset, dropped)."""
-    from iwac_common.enrichment import provenance_columns
-
     dropped = []
     for column in RETIRED_COLUMNS.get(config_name, ()):
-        dropped += [name for name in (column, *provenance_columns(column), f"{column}_config_json")
-                    if name in ds.column_names]
+        dropped += [name for name in (column, *Provenance.names(column)) if name in ds.column_names]
     return (ds.remove_columns(dropped) if dropped else ds), dropped
 
 
@@ -245,7 +247,7 @@ def load_encoder(args, token: str) -> GemmaEncoder:
 
 def display_config_panel(
     repo_id: str, config_name: str, text_column: str, embedding_column: str,
-    update_mode: str, batch_tokens: int, providers: List[str], dry_run: bool,
+    update_mode: str, batch_tokens: int, device: str, dry_run: bool,
 ):
     """Display configuration in a Rich panel."""
     table = Table(show_header=False, box=box.SIMPLE)
@@ -257,7 +259,7 @@ def display_config_panel(
     table.add_row("Source Column", text_column)
     table.add_row("Embedding Column", embedding_column)
     table.add_row("Model", f"{MODEL_ID}@{MODEL_REVISION[:12]}")
-    table.add_row("Runtime", f"onnxruntime fp32 ({', '.join(providers)})")
+    table.add_row("Runtime", f"onnxruntime fp32 ({device})")
     table.add_row("Output Dimensionality", str(DIMENSION))
     table.add_row("Batch Budget", f"{batch_tokens:,} padded tokens")
     table.add_row("Update Mode", update_mode)
@@ -266,7 +268,7 @@ def display_config_panel(
     table.add_row("Long Text Strategy", "chunk → embed each → average")
     table.add_row("Checkpoint", "every batch (resume by re-running)")
     if dry_run:
-        table.add_row("Dry Run", "[yellow]YES — no changes will be pushed[/yellow]")
+        table.add_row("Dry Run", "[yellow]YES — nothing will be computed or pushed[/yellow]")
 
     console.print(Panel(table, title="[bold blue]Semantic Embedding Configuration", border_style="blue"))
 
@@ -417,7 +419,9 @@ def pool_rows(plan: RowPlan, row_chunks, chunk_vectors) -> tuple[int, int]:
     returns ``(partial, multi_chunk)``.
 
     Rows with any failed chunk end EMPTY — never a truncated average, never a
-    stale pre-existing vector — so a re-run retries them.
+    stale pre-existing vector — so a re-run retries them. A row recomputed from
+    the same input and configuration keeps its stored vector when the new one
+    differs only by float noise, so a full re-run does not rewrite the column.
     """
     partial_rows = multi_chunk = 0
     for i, chunks in row_chunks.items():
@@ -430,7 +434,9 @@ def pool_rows(plan: RowPlan, row_chunks, chunk_vectors) -> tuple[int, int]:
         pooled = np.asarray(
             average_embeddings(vectors, weights=[len(c) for c in chunks]), dtype=np.float64)
         norm = np.linalg.norm(pooled)
-        plan.vectors[i] = (pooled / norm if norm > 0 else pooled).astype(np.float32)
+        vector = (pooled / norm if norm > 0 else pooled).astype(np.float32)
+        unchanged = plan.compatible[i] and same_vector(plan.existing[i], vector)
+        plan.vectors[i] = plan.existing[i] if unchanged else vector
     return partial_rows, multi_chunk
 
 
@@ -453,8 +459,7 @@ def apply_outputs(ds, plan: RowPlan, embedding_column: str, configuration: str,
 
 def touched_columns(embedding_column: str) -> List[str]:
     """Every column this stage writes."""
-    return [embedding_column, *provenance_columns(embedding_column),
-            f"{embedding_column}_config_json", "related_articles"]
+    return [embedding_column, *Provenance.names(embedding_column), "related_articles"]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -499,7 +504,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Compute embeddings but do not push to Hub (the cache is kept for the real run).",
+        help="Report how many rows and chunks would be embedded and what would change; "
+             "loads no encoder, embeds nothing, keeps the cache and pushes nothing.",
     )
     add_update_mode_args(parser)
     parser.add_argument(
@@ -543,8 +549,11 @@ def main() -> int:
         parser.error(f"{MODEL_ID} produces {DIMENSION} dims; schema expects {expected_dimension}")
     cache_file = cache_path(repo_id, cache_stem, configuration)
     if args.fresh_cache and cache_file.exists():
-        cache_file.unlink()
-        console.print("[yellow]ℹ[/yellow] --fresh-cache: deleted the existing resume cache.")
+        if dry_run:
+            console.print("[yellow]ℹ[/yellow] --fresh-cache is ignored in a dry run: the resume cache is kept.")
+        else:
+            cache_file.unlink()
+            console.print("[yellow]ℹ[/yellow] --fresh-cache: deleted the existing resume cache.")
 
     update_mode = resolve_update_mode(args, console=console)
     console.print(f"[green]✓[/green] Update mode: [cyan]{update_mode}[/cyan]")
@@ -556,25 +565,12 @@ def main() -> int:
     except SystemExit:
         return 1
     console.print("[green]✓[/green] Hugging Face authenticated.")
-
-    # --- Step 2: Load the encoder ---
-    console.print(f"\n[bold cyan]Step 2:[/bold cyan] Loading {MODEL_ID} (first run downloads ~1.1 GB)...")
-    try:
-        encoder = load_encoder(args, hf_token)
-        encoder.encode([document_text("test")])  # readiness probe; validates the output
-        versions = runtime_versions()
-        console.print(f"[green]✓[/green] Encoder ready on {', '.join(encoder.providers)} "
-                      f"(onnxruntime {versions['onnxruntime']}, tokenizers {versions['tokenizers']})")
-    except Exception as e:
-        console.print(f"[red]✗[/red] Failed to load the encoder: {e}")
-        return 1
-
     console.print()
     display_config_panel(repo_id, config_name, text_column, embedding_column, update_mode,
-                         args.batch_tokens, encoder.providers, dry_run)
+                         args.batch_tokens, args.device, dry_run)
 
-    # --- Step 3: Load dataset ---
-    console.print("\n[bold cyan]Step 3:[/bold cyan] Loading dataset...")
+    # --- Step 2: Load dataset ---
+    console.print("\n[bold cyan]Step 2:[/bold cyan] Loading dataset...")
     ds = load_hub_dataset(repo_id, config_name, token=hf_token, console=console)
     source_revision = getattr(ds, "_iwac_source_revision", None)
     if text_column not in ds.column_names:
@@ -584,13 +580,16 @@ def main() -> int:
     if embedding_column not in ds.column_names:
         console.print(f"[blue]→[/blue] Embedding column '{embedding_column}' will be created.")
     elif update_mode == "all":
+        if not confirm_full_recompute(args, update_mode, f"'{embedding_column}'"):
+            console.print("[yellow]ℹ[/yellow] Cancelled; existing embeddings kept.")
+            return 0
         console.print(f"[yellow]⚠[/yellow] Embedding column '{embedding_column}' exists and will be overwritten.")
     else:
         console.print(f"[yellow]ℹ[/yellow] Embedding column '{embedding_column}' exists. "
                       "Rows without compatible provenance will be computed.")
 
-    # --- Step 4: Plan the rows and restore finished chunks ---
-    console.print("\n[bold cyan]Step 4:[/bold cyan] Analyzing source data...")
+    # --- Step 3: Plan the rows and restore finished chunks ---
+    console.print("\n[bold cyan]Step 3:[/bold cyan] Analyzing source data...")
     plan = plan_rows(ds, text_column, embedding_column, update_mode, configuration)
     display_text_stats(plan.texts, text_column, chunk_bytes=CHUNK_SIZE, console=console)
     row_ids = ds["o:id"]  # stable row identifier for cache keys
@@ -610,10 +609,22 @@ def main() -> int:
             f"{sum(len(c) for c in row_chunks.values())} chunks; "
             f"[cyan]{len(chunk_vectors)}[/cyan] restored from cache, [cyan]{len(queue)}[/cyan] to embed"
         )
+    if queue and dry_run:
+        print_dry_run_panel(
+            repo_id=repo_id, config_name=config_name, n_rows=len(ds), console=console,
+            extra=(f"{len({i for i, _ in queue})} row(s) need embedding: {len(queue)} chunk(s) to compute, "
+                   f"{len(chunk_vectors)} already in the resume cache.\n"
+                   "Re-run without --dry-run to embed and push."),
+        )
+        return 0
 
     failed = 0
     if queue:
-        # --- Step 5: Compute embeddings ---
+        # --- Step 4: Compute embeddings ---
+        console.print(f"\n[bold cyan]Step 4:[/bold cyan] Loading {MODEL_ID} (first run downloads ~1.1 GB)...")
+        encoder = start_encoder(lambda: load_encoder(args, hf_token), console)
+        if encoder is None:
+            return 1
         console.print(f"\n[bold cyan]Step 5:[/bold cyan] Computing embeddings with {MODEL_ID}...")
         try:
             failed = embed_queue(encoder, queue, row_chunks, plan, row_ids, chunk_vectors,
@@ -645,7 +656,7 @@ def main() -> int:
         ))
         return 1
 
-    # --- Update the dataset ---
+    # --- Step 6: Update the dataset ---
     console.print("\n[bold cyan]Step 6:[/bold cyan] Updating dataset...")
     ds_processed, retired = apply_outputs(ds, plan, embedding_column, configuration,
                                           configuration_settings, config_name)
@@ -664,9 +675,7 @@ def main() -> int:
     if dry_run:
         print_dry_run_panel(
             repo_id=repo_id, config_name=config_name, n_rows=len(ds_processed), console=console,
-            extra=(f"Changed columns: {', '.join(changed) or 'none (nothing would be pushed)'}\n"
-                   f"[yellow]Chunk vectors are cached in {cache_file}[/yellow]\n"
-                   "Re-run without --dry-run to push; cached results are reused."),
+            extra=f"Nothing to embed. Changed columns: {', '.join(changed) or 'none (nothing would be pushed)'}",
         )
         return 0
     if not changed:
@@ -716,8 +725,10 @@ def main() -> int:
 
         console.print(Panel(summary, title="Upload Complete", border_style="green"))
 
-        # Clean up cache after successful push
-        delete_cache(cache_file)
+        if failed:  # a partial push: the finished chunks of failed rows stay for the retry
+            console.print(f"[yellow]ℹ[/yellow] Resume cache kept for the failed rows: {cache_file}")
+        else:
+            delete_cache(cache_file)
         return 0
     return 1
 

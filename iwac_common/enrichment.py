@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 PROVENANCE_OUTPUTS = (
@@ -25,6 +26,13 @@ def private_provenance_columns() -> frozenset[str]:
 
 
 def fingerprint(*parts: Any) -> str:
+    """Input hash of the word-count and lexical stages, and of every configuration.
+
+    The lemma and embedding stages hash their inputs with
+    ``_embedding_utils.input_fingerprint`` instead. The two are not
+    interchangeable: their digests differ, both are persisted per row, and
+    switching either one would recompute every row it covers.
+    """
     payload = json.dumps(parts, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
@@ -41,38 +49,82 @@ def provenance_columns(column: str) -> tuple[str, str]:
     return f"{column}_input_hash", f"{column}_config_hash"
 
 
+@dataclass
+class Provenance:
+    """The three provenance cells of one computed column, row by row.
+
+    The single reader and writer of ``<column>_input_hash``,
+    ``<column>_config_hash`` and ``<column>_config_json``: :meth:`read` takes a
+    ``datasets.Dataset`` or a ``.map`` batch, a stage then keeps, records or
+    clears individual rows, and :meth:`columns` gives the values to store.
+    """
+
+    column: str
+    inputs: list
+    configs: list
+    descriptions: list
+
+    @classmethod
+    def names(cls, column: str) -> tuple[str, str, str]:
+        return (*provenance_columns(column), f"{column}_config_json")
+
+    @classmethod
+    def read(cls, source, column: str, n_rows: int) -> "Provenance":
+        """Stored cells of ``column`` in a dataset or batch; nulls where absent."""
+        present = getattr(source, "column_names", source)
+        return cls(column, *(
+            list(source[name]) if name in present else [None] * n_rows
+            for name in cls.names(column)
+        ))
+
+    def matches(self, row: int, input_hash: str, configuration: str) -> bool:
+        """The stored value was computed from this input with this configuration."""
+        return self.inputs[row] == input_hash and self.configs[row] == configuration
+
+    def record(self, row: int, input_hash: str, configuration: str, description: str | None) -> None:
+        self.inputs[row], self.configs[row] = input_hash, configuration
+        self.descriptions[row] = description
+
+    def clear(self, row: int) -> None:
+        self.inputs[row] = self.configs[row] = self.descriptions[row] = None
+
+    def columns(self) -> dict[str, list]:
+        return dict(zip(self.names(self.column), (self.inputs, self.configs, self.descriptions)))
+
+
 def compatible_rows(ds, column: str, inputs: Sequence[str], configuration: str) -> list[bool]:
-    input_col, config_col = provenance_columns(column)
-    if input_col not in ds.column_names or config_col not in ds.column_names:
-        return [False] * len(inputs)
-    return [
-        previous_input == current_input and previous_config == configuration
-        for previous_input, current_input, previous_config in zip(
-            ds[input_col], inputs, ds[config_col], strict=True
-        )
-    ]
+    stored = Provenance.read(ds, column, len(inputs))
+    if len(stored.inputs) != len(inputs):
+        raise ValueError("Expected one input hash per dataset row")
+    return [stored.matches(row, value, configuration) for row, value in enumerate(inputs)]
+
+
+def replace_string_columns(ds, columns: Mapping[str, Sequence[Any]]):
+    """Return ``ds`` with nullable string columns replaced or appended, in order."""
+    import pyarrow as pa
+
+    for name, values in columns.items():
+        if name in ds.column_names:
+            ds = ds.remove_columns(name)
+        ds = ds.add_column(name, pa.array(values, type=pa.string()))
+    return ds
 
 
 def set_provenance(ds, column: str, inputs: Sequence[str], configuration: str,
                    completed: Sequence[bool], settings: Mapping[str, Any] | None = None):
     """Attach typed, nullable hashes; failures never acquire valid provenance."""
-    import pyarrow as pa
-
-    input_col, config_col = provenance_columns(column)
-    values = {
-        input_col: [value if done else None for value, done in zip(inputs, completed, strict=True)],
-        config_col: [configuration if done else None for done in completed],
-    }
-    if settings is not None:
-        if config_fingerprint(settings) != configuration:
-            raise ValueError("Provenance configuration hash does not match its settings")
-        description = config_json(settings)
-        values[f"{column}_config_json"] = [description if done else None for done in completed]
-    for name, value in values.items():
-        if name in ds.column_names:
-            ds = ds.remove_columns(name)
-        ds = ds.add_column(name, pa.array(value, type=pa.string()))
-    return ds
+    if settings is not None and config_fingerprint(settings) != configuration:
+        raise ValueError("Provenance configuration hash does not match its settings")
+    description = None if settings is None else config_json(settings)
+    n_rows = len(inputs)
+    values = Provenance(column, [None] * n_rows, [None] * n_rows, [None] * n_rows)
+    for row, (value, done) in enumerate(zip(inputs, completed, strict=True)):
+        if done:
+            values.record(row, value, configuration, description)
+    columns = values.columns()
+    if settings is None:
+        del columns[f"{column}_config_json"]
+    return replace_string_columns(ds, columns)
 
 
 def changed_row_count(before, after, columns: Sequence[str]) -> int:

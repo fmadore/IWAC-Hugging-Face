@@ -6,8 +6,10 @@ import json
 
 import pandas as pd
 import pytest
+from datasets import Dataset
 from rich.console import Console
 
+import _common
 import related_articles as ra
 from iwac_common.write_policy import PublicationPolicyError
 
@@ -29,16 +31,16 @@ def frame():
     })
 
 
-def run(monkeypatch, tmp_path, df, argv):
+def run(monkeypatch, tmp_path, df, argv, hub=None):
     pushed, manifests = [], []
     monkeypatch.setattr(ra, "console", Console(file=io.StringIO()))
     monkeypatch.setattr(ra, "OUTPUT_DIR", tmp_path)
     monkeypatch.setattr(ra, "ensure_hf_token", lambda **k: "offline-placeholder")
     monkeypatch.setattr(ra, "load_subset_dataframe", lambda *a, **k: df.copy())
     monkeypatch.setattr(ra, "write_run_manifest", lambda *a, **k: manifests.append(k))
-    monkeypatch.setattr(ra, "load_hub_dataset", lambda *a, **k: "dataset")
-    monkeypatch.setattr(ra, "add_columns_by_id", lambda ds, values, **k: (values, k))
-    monkeypatch.setattr(ra, "push_dataset", lambda ds, **k: pushed.append((ds, k)) or True)
+    monkeypatch.setattr(_common, "load_hub_dataset",
+                        lambda *a, **k: hub if hub is not None else Dataset.from_dict({"o:id": list(df["o:id"])[::-1]}))
+    monkeypatch.setattr(_common, "push_dataset", lambda ds, **k: pushed.append((ds, k)) or True)
     monkeypatch.setattr("sys.argv", ["related_articles.py", *argv])
     return ra.main(), pushed, manifests
 
@@ -88,11 +90,29 @@ def test_csv_remains_an_alias_of_local(monkeypatch, tmp_path):
 def test_push_records_vector_space_and_topk(monkeypatch, tmp_path):
     code, pushed, _ = run(monkeypatch, tmp_path, frame(), ["--topk", "2", "--push"])
     assert code == 0
-    (values, add_kwargs), push_kwargs = pushed[0]
-    assert str(add_kwargs["types"]["related_articles"]) == "string"
+    ds, push_kwargs = pushed[0]
+    assert ds.features["related_articles"].dtype == "string"
     message = push_kwargs["commit_message"]
     assert "top-2" in message and CONFIG in message
-    assert pd.isna(values.set_index("o:id").loc["3", "related_articles"])
+    assert dict(zip(ds["o:id"], ds["related_articles"]))["3"] is None
+
+
+def test_a_second_push_of_the_same_neighbours_makes_no_commit(monkeypatch, tmp_path):
+    _, pushed, _ = run(monkeypatch, tmp_path, frame(), ["--push"])
+    code, again, _ = run(monkeypatch, tmp_path, frame(), ["--push"], hub=pushed[0][0])
+    assert (code, again) == (0, [])
+    code, again, _ = run(monkeypatch, tmp_path, frame(), ["--topk", "1", "--push"], hub=pushed[0][0])
+    assert code == 0 and len(again) == 1  # other values are pushed
+
+
+def test_report_prints_blanks_not_nan_for_missing_context(monkeypatch, tmp_path):
+    df = frame()
+    df["title"] = pd.Series([None, "Deux", "Trois", None, "Cinq"], dtype="str")
+    df["newspaper"] = pd.Series([None] * 5, dtype="str")
+    code, _, _ = run(monkeypatch, tmp_path, df, ["--source", "local"])
+    assert code == 0
+    printed = ra.console.file.getvalue()
+    assert "Deux" in printed and "nan" not in printed
 
 
 def test_push_requires_hub_source(monkeypatch, tmp_path):

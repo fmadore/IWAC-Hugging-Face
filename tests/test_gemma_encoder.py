@@ -63,3 +63,23 @@ def test_model_identity_is_pinned_and_free_of_library_versions():
     assert settings["onnx_export"].split("@")[1] and len(settings["onnx_export"].split("@")[1]) == 40
     assert settings["precision"] == "fp32"
     assert not {"onnxruntime", "tokenizers"} & set(settings)
+
+
+def test_token_lengths_are_counted_in_bounded_slices():
+    """Tokenizing a whole subset in one call held every encoding in memory."""
+    from types import SimpleNamespace
+
+    from _gemma_encoder import TOKENIZER_SLICE, GemmaEncoder
+
+    sizes = []
+
+    def encode_batch(texts):
+        sizes.append(len(texts))
+        return [SimpleNamespace(ids=list(t)) for t in texts]
+
+    encoder = object.__new__(GemmaEncoder)
+    encoder.tokenizer = SimpleNamespace(encode_batch=encode_batch)
+    texts = ["x" * (i % 7) for i in range(2 * TOKENIZER_SLICE + 3)]
+    assert encoder.token_lengths(texts) == [len(t) for t in texts]
+    assert sizes == [TOKENIZER_SLICE, TOKENIZER_SLICE, 3]
+    assert encoder.token_lengths([]) == []

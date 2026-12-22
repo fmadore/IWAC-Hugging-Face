@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import subprocess
 
 import pandas as pd
 import pytest
 from datasets import Dataset
+from rich.console import Console
 
 import _common
 
@@ -26,7 +29,7 @@ def test_add_columns_rejects_id_set_mismatch():
         _common.add_columns_by_id(ds, values)
 
 
-def _write_manifest(root, csv_bytes: bytes, *, digest: str | None = None):
+def _write_manifest(root, csv_bytes: bytes, *, digest: str | None = None, rows: int = 1):
     data_dir = root / "data"
     data_dir.mkdir()
     path = data_dir / "iwac_articles.csv"
@@ -39,7 +42,7 @@ def _write_manifest(root, csv_bytes: bytes, *, digest: str | None = None):
         "configs": {
             "articles": {
                 "file": path.name,
-                "rows": 1,
+                "rows": rows,
                 "columns": 2,
                 "sha256": sha,
             }
@@ -130,3 +133,92 @@ def test_run_manifest_records_provenance(tmp_path):
     ).hexdigest()
     assert "sha" in record["code"] and "dirty" in record["code"]
     assert len(list((tmp_path / "runs").glob("demo_*.json"))) == 1
+
+
+# --- pushing ----------------------------------------------------------------
+
+def test_push_without_a_known_baseline_is_refused(monkeypatch):
+    """Most transformations drop the attached revision; the gateway would then
+    skip its lost-update check without a word."""
+    calls = []
+    monkeypatch.setattr(_common, "push_dataset_verified",
+                        lambda *a, **k: calls.append(k["expected_revision"]))
+    ds = Dataset.from_dict({"o:id": ["1"]})
+    common = dict(repo_id="owner/repo", config_name="articles", token="t", commit_message="m",
+                  console=Console(file=io.StringIO()))
+    assert _common.push_dataset(ds, **common) is False
+    assert calls == []
+    assert _common.push_dataset(ds, **common, allow_unpinned=True) is True
+    assert _common.push_dataset(ds, **common, expected_revision="abc") is True
+    ds._iwac_source_revision = "def"
+    assert _common.push_dataset(ds, **common) is True
+    assert calls == [None, "abc", "def"]
+
+
+# --- choosing a subset ------------------------------------------------------
+
+def test_available_configs_come_from_the_repository(monkeypatch):
+    monkeypatch.setattr(_common, "get_repo_configs", lambda repo, token=None: {"articles", "index", "images"})
+    assert _common.get_available_configs("o/r", token=None, fallback=["images", "articles", "documents"]) == [
+        "images", "articles"]
+    assert _common.get_available_configs("o/r", token=None, fallback=["documents"]) == ["documents"]
+
+    def unreadable(repo, token=None):
+        raise _common.HubBaselineUnavailableError("offline")
+
+    monkeypatch.setattr(_common, "get_repo_configs", unreadable)
+    assert _common.get_available_configs("o/r", token=None, fallback=["images"]) == ["images"]
+
+
+def test_a_headless_run_without_config_exits_with_a_message(monkeypatch):
+    buffer = io.StringIO()
+
+    def no_terminal(*args, **kwargs):
+        raise EOFError
+
+    monkeypatch.setattr(_common.IntPrompt, "ask", no_terminal)
+    with pytest.raises(SystemExit) as stopped:
+        _common.choose_config(["articles", "documents"], console=Console(file=buffer))
+    assert stopped.value.code == 2
+    assert "--config" in buffer.getvalue()
+
+
+# --- local CSV mirror -------------------------------------------------------
+
+def test_csv_mirror_reads_dates_and_ids_as_text(monkeypatch, tmp_path):
+    """Year-only dates with a blank beside them came back as 1995.0."""
+    payload = b"o:id,pub_date,subject_ids,nb_pages\n1,1995,42,3\n2,,,\n"
+    _write_manifest(tmp_path, payload, rows=2)
+    monkeypatch.setattr(_common, "REPO_ROOT", tmp_path)
+    frame = _common.load_subset_dataframe("owner/repo", "articles", source="csv")
+    assert frame["pub_date"][0] == "1995" and frame["subject_ids"][0] == "42"
+    assert frame["pub_date"].isna().tolist() == frame["subject_ids"].isna().tolist() == [False, True]
+    assert frame["nb_pages"][0] == 3  # other columns are still inferred
+    subset = _common.load_subset_dataframe("owner/repo", "articles", source="csv",
+                                           columns=["o:id", "subject_ids", "absent"])
+    assert list(subset.columns) == ["o:id", "subject_ids"]
+
+
+# --- code provenance --------------------------------------------------------
+
+def _git(*argv, cwd):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", *argv],
+                   cwd=cwd, check=True, capture_output=True)
+
+
+def test_code_state_ignores_a_repository_around_the_workspace(monkeypatch, tmp_path):
+    """The SHA of whatever repository holds IWAC_WORK_DIR is not our code's."""
+    _git("init", "-q", cwd=tmp_path)
+    _git("commit", "-q", "--allow-empty", "-m", "unrelated", cwd=tmp_path)
+    unrelated = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tmp_path, check=True,
+                               capture_output=True, text=True).stdout.strip()
+    monkeypatch.setattr(_common, "REPO_ROOT", tmp_path)
+    assert _common._git_state()["sha"] != unrelated
+    # Installed in a virtualenv inside that repository: no checkout of our code.
+    installed = tmp_path / "venv" / "site-packages"
+    installed.mkdir(parents=True)
+    monkeypatch.setattr(_common, "_SOURCE_ROOT", installed)
+    assert _common._git_state() == {"sha": None, "dirty": None, "checkout": False}
+    # Itself the top level of a checkout: reported.
+    monkeypatch.setattr(_common, "_SOURCE_ROOT", tmp_path.resolve())
+    assert _common._git_state() == {"sha": unrelated, "dirty": False, "checkout": True}

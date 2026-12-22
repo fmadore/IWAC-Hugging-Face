@@ -78,6 +78,43 @@ class TestIterCache:
         assert load_cache(bad) == {}
 
 
+    def test_a_damaged_sqlite_cache_is_set_aside_and_replaced(self, tmp_path):
+        """Left in place, it made every later checkpoint raise, so each re-run
+        failed until someone deleted the file by hand."""
+        f = tmp_path / "cache.sqlite3"
+        f.write_bytes(b"not a database" * 200)
+        assert load_cache(f) == {}
+        assert (tmp_path / "cache.sqlite3.corrupt").read_bytes().startswith(b"not a database")
+        save_cache({"1": {"h": "a", "v": [0.5]}}, f)
+        assert load_cache(f) == {"1": {"h": "a", "v": [0.5]}}
+
+    def test_a_truncated_gzip_cache_is_set_aside(self, tmp_path):
+        f = tmp_path / "cache.json.gz"
+        save_cache({str(i): "x" * i for i in range(200)}, f)
+        f.write_bytes(f.read_bytes()[:-40])
+        assert load_cache(f) == {}
+        assert not f.exists() and (tmp_path / "cache.json.gz.corrupt").exists()
+
+    def test_an_undamaged_cache_is_never_set_aside(self, tmp_path):
+        import sqlite3
+
+        f = tmp_path / "cache.sqlite3"
+        save_cache({"1": "a", "2": "b"}, f)
+        with sqlite3.connect(f) as connection:
+            connection.execute("UPDATE entries SET value = '{' WHERE key = '1'")
+        connection.close()
+        assert load_cache(f) == {"2": "b"}  # one bad entry costs one entry
+        blocker = sqlite3.connect(f, isolation_level=None)
+        blocker.execute("BEGIN EXCLUSIVE")
+        real, sqlite3.connect = sqlite3.connect, lambda path: real(path, timeout=0)
+        try:
+            assert load_cache(f) == {}  # locked by a live run
+        finally:
+            sqlite3.connect = real
+            blocker.close()
+        assert f.exists() and not (tmp_path / "cache.sqlite3.corrupt").exists()
+
+
 class TestIsEmptyEmbedding:
     def test_cases(self):
         assert is_empty_embedding(None)

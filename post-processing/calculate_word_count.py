@@ -53,20 +53,15 @@ sys.path.insert(0, _THIS_DIR)
 sys.path.insert(0, os.path.dirname(_THIS_DIR))
 from _common import (  # noqa: E402
     load_environment,
-    confirm_full_recompute,
     PRIVATE_REPO_ID,
     add_update_mode_args,
-    ensure_hf_token,
-    load_hub_dataset,
+    compared_outcome,
     map_with_progress,
-    print_dry_run_panel,
-    push_dataset,
     reorder_columns_after,
-    resolve_config,
-    resolve_update_mode,
+    run_column_stage,
 )
 from iwac_common.enrichment import (  # noqa: E402
-    changed_row_count, config_fingerprint, config_json, fingerprint, provenance_columns,
+    Provenance, config_fingerprint, config_json, fingerprint,
 )
 from iwac_common.text_utils import TOKENIZER_VERSION, count_words, language_labels  # noqa: E402
 
@@ -88,9 +83,7 @@ WORD_COUNT_SETTINGS = {
 }
 WORD_COUNT_CONFIG = config_fingerprint(WORD_COUNT_SETTINGS)
 WORD_COUNT_CONFIG_JSON = config_json(WORD_COUNT_SETTINGS)
-INPUT_HASH_COLUMN, CONFIG_HASH_COLUMN = provenance_columns(COUNT_COLUMN)
-CONFIG_JSON_COLUMN = f"{COUNT_COLUMN}_config_json"
-OUTPUT_COLUMNS = [COUNT_COLUMN, INPUT_HASH_COLUMN, CONFIG_HASH_COLUMN, CONFIG_JSON_COLUMN]
+OUTPUT_COLUMNS = [COUNT_COLUMN, *Provenance.names(COUNT_COLUMN)]
 
 
 def configure_logging() -> None:
@@ -123,26 +116,21 @@ def add_word_count_batch(
     texts = batch[text_col]
     n = len(texts)
     languages = batch.get(language_col, [None] * n)
-    input_col, config_col = provenance_columns(count_col)
-    json_col = f"{count_col}_config_json"
     existing = batch.get(count_col, [None] * n)
-    old_inputs = batch.get(input_col, [None] * n)
-    old_configs = batch.get(config_col, [None] * n)
+    provenance = Provenance.read(batch, count_col, n)
 
-    counts, inputs = [], []
+    counts = []
     for i, text in enumerate(texts):
         text_str = "" if text is None else str(text)
         input_hash = fingerprint(text_str, language_labels(languages[i]))
-        inputs.append(input_hash)
         if (update_mode == "missing" and existing[i] is not None
-                and old_inputs[i] == input_hash and old_configs[i] == WORD_COUNT_CONFIG):
+                and provenance.matches(i, input_hash, WORD_COUNT_CONFIG)):
             counts.append(existing[i])
         else:
             counts.append(count_words(text_str, language=languages[i]))
+        provenance.record(i, input_hash, WORD_COUNT_CONFIG, WORD_COUNT_CONFIG_JSON)
     batch[count_col] = counts
-    batch[input_col] = inputs
-    batch[config_col] = [WORD_COUNT_CONFIG] * n
-    batch[json_col] = [WORD_COUNT_CONFIG_JSON] * n
+    batch.update(provenance.columns())
     return batch
 
 
@@ -207,66 +195,21 @@ def main() -> int:
     if args.batch_size < 1:
         parser.error("--batch-size must be positive")
 
-    token = ensure_hf_token(console=console)
-    config_name = resolve_config(
-        args.repo, token=token, cli_config=args.config,
-        restrict_to=WORD_COUNT_SUBSETS, console=console,
-    )
-    console.print(f"[green]→[/green] Subset: [bold]{config_name}[/bold]")
-    update_mode = resolve_update_mode(args, console=console)
-    console.print(f"[green]✓[/green] Update mode: [cyan]{update_mode}[/cyan]")
+    def compute(ds, config_name: str, update_mode: str):
+        counted = count_subset(ds, update_mode, args.batch_size)
+        counted = reorder_columns_after(counted, [COUNT_COLUMN], TEXT_COLUMN, console=console)
+        print_summary(counted[COUNT_COLUMN][:], config_name)
+        return compared_outcome(ds, counted, OUTPUT_COLUMNS, console=console)
 
-    ds = load_hub_dataset(args.repo, config_name, token=token, console=console)
-    source_revision = getattr(ds, "_iwac_source_revision", None)
-
-    if TEXT_COLUMN not in ds.column_names:
-        console.print(f"[red]✗[/red] '{TEXT_COLUMN}' is missing from this subset.")
-        return 1
-    if not confirm_full_recompute(args, update_mode, f"'{COUNT_COLUMN}'"):
-        console.print("[yellow]ℹ[/yellow] Cancelled; existing counts kept.")
-        return 0
-
-    before = ds
-    ds = count_subset(ds, update_mode, args.batch_size)
-    ds = reorder_columns_after(ds, [COUNT_COLUMN], TEXT_COLUMN, console=console)
-    print_summary(ds[COUNT_COLUMN][:], config_name)
-    changed = changed_row_count(before, ds, OUTPUT_COLUMNS)
-    console.print(f"[blue]→[/blue] Rows whose count or provenance changes: [bold]{changed:,}[/bold]")
-
-    if args.dry_run:
-        print_dry_run_panel(
-            repo_id=args.repo, config_name=config_name, n_rows=len(ds), console=console,
-            extra=f"[dim]Rows that would change: {changed:,}[/dim]",
-        )
-        return 0
-    if not changed:
-        console.print("[green]✓[/green] Every count and its provenance are already current. Nothing to push.")
-        return 0
-
-    if push_dataset(
-        ds,
-        repo_id=args.repo,
-        config_name=config_name,
-        token=token,
-        max_shard_size=args.max_shard_size,
-        commit_message=(
+    return run_column_stage(
+        args, console=console, subsets=WORD_COUNT_SUBSETS, source_column=TEXT_COLUMN,
+        outputs=[COUNT_COLUMN], compute=compute,
+        commit_message=lambda config_name, update_mode: (
             f"Add/update '{COUNT_COLUMN}' from '{TEXT_COLUMN}' "
             f"(language-aware count, tokenizer v{TOKENIZER_VERSION}; "
             f"config: {config_name}, mode: {update_mode})"
         ),
-        console=console,
-        expected_revision=source_revision,
-    ):
-        console.print(Panel(
-            f"[green]✓[/green] '{COUNT_COLUMN}' written for [bold]{config_name}[/bold]\n"
-            f"[dim]Rows: {len(ds):,} · Repository: {args.repo}\n"
-            "Remember: the public dataset only changes when "
-            "post-processing/publish_public.py is re-run.[/dim]",
-            title="[bold green]Done[/bold green]",
-            border_style="green",
-        ))
-        return 0
-    return 1
+    )
 
 
 if __name__ == "__main__":
