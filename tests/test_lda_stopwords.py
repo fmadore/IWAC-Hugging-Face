@@ -10,6 +10,7 @@ on a fragment survives. Get the order backwards and you either keep
 from lda_topic_modeling.constants import (
     ARTIFACT_LABEL_STOPWORDS,
     CONFIG_PRESETS,
+    resolve_preset,
     DOMAIN_STOPWORDS,
     FRAGMENT_STOPWORDS,
     JUNK_COMPOUND_STOPWORDS,
@@ -57,7 +58,7 @@ class TestFragmentStopwords:
         french = modeling_stopwords("Français")
         for frag in FRAGMENT_STOPWORDS:
             assert frag not in french
-        assert FRAGMENT_STOPWORDS & modeling_stopwords("Anglais") == {"an"}
+        assert FRAGMENT_STOPWORDS & modeling_stopwords("Anglais") == {"an", "at", "contre"}
 
     # Joining is driven by an explicit collocation rather than gensim's
     # statistics: the invariant under test is the ORDER of the passes, and a
@@ -169,10 +170,7 @@ class TestConfigPresets:
     """
 
     def _resolve(self, config: str, language: str | None = None) -> dict:
-        # Mirrors the resolution in lda_topic_modeling.main().
-        preset = CONFIG_PRESETS.get(config, {})
-        lang = language or preset.get("language", "Français")
-        return {**preset, **preset.get("language_overrides", {}).get(lang, {})}
+        return resolve_preset(config, language)[1]
 
     def test_french_and_english_resolve_to_different_models(self):
         fr = self._resolve("references")
@@ -245,6 +243,16 @@ class TestIssue42Tiers:
         assert "new_york" in JUNK_COMPOUND_STOPWORDS
         assert drop_fragments(["new", "new_testament", "new_york", "coast", "gold_coast"]) == [
             "new_testament", "gold_coast"]
+
+    def test_words_that_head_practice_and_campaign_compounds_act_after_phrasing(self):
+        """`at_tirmidhi`, `lutte_contre_terrorisme` and `porter_voile` need their first word."""
+        compounds = ["at_tirmidhi", "lutte_contre_terrorisme", "porter_voile"]
+        assert {"at", "contre", "porter"}.isdisjoint(modeling_stopwords("Français"))
+        assert drop_fragments(["at", "contre", "porter", *compounds]) == compounds
+        # English: a preposition, and French quotations with no compounds to keep.
+        assert {"at", "contre"} <= modeling_stopwords("Anglais")
+        # Mostly narrative (`aller_chercher`) and shop furniture (`voir_détail_panier`).
+        assert {"aller", "voir"} <= modeling_stopwords("Français")
 
     def test_label_filter_honours_language_exemptions(self):
         from types import SimpleNamespace
