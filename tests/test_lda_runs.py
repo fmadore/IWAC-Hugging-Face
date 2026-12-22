@@ -83,6 +83,18 @@ def test_a_subset_or_language_without_preset_needs_a_model_path(hub, mode, confi
     assert not list(hub.workspace.iterdir())
 
 
+def test_the_batch_size_follows_the_preset_of_each_model(hub):
+    def recorded(root):
+        return hub.params(root)["lda"]["chunksize"]
+
+    hub.run("references", "fit", *FAST)
+    hub.run("references", "fit", "--language", "Anglais", *FAST)
+    assert recorded("lda_model_references") == 1024
+    assert recorded("lda_model_references_en") == 2000  # not inherited from the French preset
+    hub.run("references", "fit", *FAST, "--chunksize", "7")
+    assert recorded("lda_model_references") == 7
+
+
 def test_a_fit_never_replaces_another_models_pointer(hub):
     hub.run("articles", "fit", *FAST)
     pointer = (hub.workspace / "lda_model" / "current.json").read_bytes()

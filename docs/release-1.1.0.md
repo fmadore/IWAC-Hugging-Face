@@ -24,8 +24,9 @@ contract is unchanged apart from the new columns listed below.
   (reprint prefilter) and 0.97 (near duplicate) are confirmed.
 
   > *Note, 2026-12-22:* that confirmation dates from 2026-12-09, one day before
-  > embedding format 3. It was measured on the earlier vectors; a calibration run
-  > on format 3 is pending. The defaults are unchanged. See
+  > embedding format 3, and was measured on the earlier vectors. The run of
+  > 2026-12-22 on format 3 confirmed 0.97 and chose 0.915 for the prefilter; both
+  > defaults are unchanged. See
   > [the research validation protocol](research-validation.md).
 
 ## Topic models

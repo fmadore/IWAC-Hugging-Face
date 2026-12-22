@@ -175,7 +175,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
                    help=f"Number of LDA topics; pins k (default: preset, else {DEFAULT_NUM_TOPICS})")
     p.add_argument("--passes", type=int, default=DEFAULT_PASSES, help="Training passes over the corpus")
     p.add_argument("--iterations", type=int, default=DEFAULT_ITERATIONS, help="Max iterations per pass")
-    p.add_argument("--chunksize", type=int, default=DEFAULT_CHUNKSIZE, help="Documents per training chunk")
+    p.add_argument("--chunksize", type=int, default=None,
+                   help=f"Training chunks per model update (default: per-config preset, else {DEFAULT_CHUNKSIZE})")
     p.add_argument("--no-below", type=int, default=DEFAULT_NO_BELOW,
                    help="Min number of source documents (group column) a dictionary term must occur in")
     p.add_argument("--no-above", type=float, default=DEFAULT_NO_ABOVE,
@@ -453,6 +454,7 @@ class RunSettings:
     chunk_words: int | None
     max_chunks_per_doc: int | None
     phrase_min_docs: int
+    chunksize: int
     num_topics: int
     k_source: str  # "--num-topics", "preset", "default" or "sweep"
     sweep: bool
@@ -500,6 +502,8 @@ def validate_args(args) -> None:
         raise SystemExit("--chunk-words must be positive")
     if args.max_chunks_per_doc is not None and args.max_chunks_per_doc <= 0:
         raise SystemExit("--max-chunks-per-doc must be positive")
+    if args.chunksize is not None and args.chunksize < 1:
+        raise SystemExit("--chunksize must be at least 1")
     if args.phrase_min_docs is not None and args.phrase_min_docs < 1:
         raise SystemExit("--phrase-min-docs must be at least 1")
     if args.min_predict_tokens is not None and args.min_predict_tokens < 0:
@@ -556,6 +560,7 @@ def resolve_settings(args, config_name: str, mode: str, logger) -> RunSettings:
         chunk_words=chunk_words, max_chunks_per_doc=max_chunks_per_doc,
         phrase_min_docs=(args.phrase_min_docs if args.phrase_min_docs is not None
                          else preset.get("phrase_min_docs", DEFAULT_PHRASE_MIN_DOCS)),
+        chunksize=args.chunksize if args.chunksize is not None else preset.get("chunksize", DEFAULT_CHUNKSIZE),
         num_topics=num_topics, k_source=k_source,
         sweep=sweep, sweep_only=sweep and not args.select_k_from_sweep,
         range_start=args.topic_range_start if args.topic_range_start is not None else (p_range[0] if p_range else DEFAULT_TOPIC_RANGE_START),
@@ -687,7 +692,8 @@ def _log_settings(settings: RunSettings, logger) -> None:
         f"chunk_words={settings.chunk_words}"
         + (f", max_chunks_per_doc={settings.max_chunks_per_doc}"
            if settings.mode == "fit" and settings.max_chunks_per_doc else "")
-        + (f", phrase_min_docs={settings.phrase_min_docs}" if settings.mode == "fit" else "")
+        + (f", phrase_min_docs={settings.phrase_min_docs}, chunksize={settings.chunksize}"
+           if settings.mode == "fit" else "")
         + k_text
         + " (explicit CLI flags override)"
     )
@@ -925,7 +931,7 @@ def run_topic_sweep(args, settings: RunSettings, docs: TrainingDocuments, stopwo
         sweep_corpus, sweep_dictionary, sweep_tokens,
         topic_range_start=settings.range_start, topic_range_end=settings.range_end,
         topic_range_step=settings.range_step, sweep_passes=args.sweep_passes,
-        sweep_iterations=args.sweep_iterations, chunksize=args.chunksize,
+        sweep_iterations=args.sweep_iterations, chunksize=settings.chunksize,
         n_seeds=args.stability_seeds, holdout_corpus=held_corpus or None,
         logger=logger,
     )
@@ -1039,7 +1045,7 @@ def fit_model(args, settings: RunSettings, docs: TrainingDocuments, preprocessin
     logger.info(f"Dictionary: {len(dictionary)} terms")
     lda_model = create_lda_model(
         corpus, dictionary, num_topics=settings.num_topics, passes=args.passes,
-        iterations=args.iterations, chunksize=args.chunksize, workers=args.workers,
+        iterations=args.iterations, chunksize=settings.chunksize, workers=args.workers,
         logger=logger,
     )
     word_probs = compute_corpus_word_probs(dictionary, corpus)  # p(w) for relevance-weighted labels
@@ -1075,7 +1081,7 @@ def fit_and_publish(args, settings: RunSettings, docs: TrainingDocuments, prepro
             num_topics=settings.num_topics,
             passes=args.passes,
             iterations=args.iterations,
-            chunksize=args.chunksize,
+            chunksize=settings.chunksize,
             no_below=args.no_below,
             no_above=args.no_above,
             stopwords_used=preprocessing["stopwords"],

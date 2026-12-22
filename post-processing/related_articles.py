@@ -86,14 +86,12 @@ CONFIG_SETTINGS = {
 # Cosine-only near-duplicate cutoff, and the vector space it was calibrated in.
 # Used only for one count in the printed report ("rows with top-1 >= cutoff"):
 # it filters nothing, and the pushed column and candidate pairs ignore it.
-# The calibration (`iwac-analyze similarity-calibration`, articles, 2026-11-25
-# and 2026-12-09, split by lexical reprint family) used embedding format 2, the
-# configuration hash below. Format 3 (2026-12-10: other chunk boundaries, unit
-# pooled vectors) has another hash, so its vectors are reported as uncalibrated
-# until the calibration is re-run on them; the cutoff itself is unchanged. The
-# same holds for any other subset, since cosine scales differ between spaces.
+# The calibration (`iwac-analyze similarity-calibration`, articles, split by
+# lexical reprint family) confirmed it on 2026-12-22 for embedding format 3, the
+# configuration hash below. Vectors with another hash, and any other subset, are
+# reported as uncalibrated, since cosine scales differ between spaces.
 NEAR_DUP_THRESHOLD = 0.97
-NEAR_DUP_CALIBRATION = ("articles", "c0cf10d8be87655367ada20867b3f29b0306f68073a9ec9060f6a2b093898a98")
+NEAR_DUP_CALIBRATION = ("articles", "1b9ab95099c07c8273b1403f8723cf45d781769da94302f60861a6c7f889c1e2")
 
 
 def near_dup_label(config: str, configurations) -> str:
