@@ -7,8 +7,94 @@ then retain the exact validated code/data/model/environment revisions used in
 research. Do not mix outputs from the previous and new methods without labelling
 the difference.
 
-Sections 1–6 below describe the October 2026 migration. The next section is
-the re-run that the November 2026 hardening commit adds on top of it.
+Sections 1–6 below describe the October 2026 migration. The November 2026
+section is the re-run that the hardening commit adds on top of it. The section
+that follows this paragraph is the current one: start there if the November
+re-run is complete.
+
+## Re-run after the December 2026 review (2026-12-22)
+
+This review fixed defects in the fetch, lemma, embedding, topic-model and
+analysis code. Embeddings, word counts, Hijri dates, sentiment consensus and
+related items need no re-run. Work against the **private** repository, one push
+at a time, and publish last.
+
+### 1. Lexical metrics (`articles` only)
+
+```bash
+iwac-process lexical --config articles -y
+```
+
+The readability configuration now names `pyphen`, which supplies the French
+syllable counts, so `Lisibilite_OCR` is recomputed once and its provenance
+rewritten. The values are expected to stay the same.
+
+### 2. Lemmas in other languages
+
+```bash
+iwac-process lemmas --config articles --dry-run
+iwac-process lemmas --config articles -y
+iwac-process lemmas --config publications -y
+iwac-process lemmas --config references -y
+iwac-process lemmas --config references --language Anglais -y
+```
+
+Rows outside a pass's language used to keep whatever lemmas they had, so 52
+public articles (32 Ewé, 11 Kabyè, 7 English, 2 Dendi) and 2 Arabic periodical
+issues still carry lemmas made by the French model. A pass now clears the
+lemmas of an other-language row unless their provenance names a model for that
+row's own language. The dry run counts the rows to clear. No French row should be
+recomputed as long as spaCy and the French model are unchanged. Clearing also
+nulls the topic columns of those rows. On `references`, always follow the French
+pass with the English one: English lemmas without provenance are cleared by the
+first and rebuilt by the second.
+
+### 3. Topic models (when you next refit)
+
+```bash
+iwac-process lda --config articles --mode fit --no-push -y
+```
+
+Existing bundles predict exactly as before, so this step can wait for a planned
+refit. A new fit applies the revised stopword tiers (`contre`, `porter` and, in
+French, `at` are filtered after phrase detection, which lets
+`lutte_contre_terrorisme`, `porter_voile` and `at_tirmidhi` form) and trains
+without gensim's periodic perplexity estimate, which is about three times
+faster on long texts. Both renumber topics, even on unchanged data. `--no-push`
+writes a trial under `<model root>/trials/` without replacing the current
+model; review its labels, then repeat without it for each of `articles`,
+`publications`, `references` and `references --language Anglais`. Fit
+`publications` after the `articles` lemmas are complete: its passage gate reads
+the press vocabulary and now stops when that is too small.
+
+Before the first prediction from an existing bundle, check that its
+`training_parameters.json` records `extra.config_name`. Prediction refuses a
+bundle trained on another subset or language; one that records none needs
+`--allow-legacy-preprocessing`.
+
+### 4. Index
+
+The next `iwac-upload index` lists the linked authorities that the index does
+not hold (see [the ingestion contract](ingest-contract.md)). Correct them on
+Omeka, then upload `index` again: that is what raises the affected
+`frequency` values.
+
+### 5. Publish, calibrate, re-run cited analyses
+
+```bash
+iwac-publish-public --dry-run
+iwac-publish-public
+iwac-mirror --dataset private
+iwac-analyze similarity-calibration
+```
+
+The cutoffs 0.91 and 0.97 were last calibrated on 2026-12-09, on vectors older
+than embedding format 3 (2026-12-10). If a cutoff changes, update
+`reprint_candidates.py --min-cosine`, `NEAR_DUP_THRESHOLD` with its
+configuration hash, and [the research validation protocol](research-validation.md).
+Re-run `iwac-analyze keyness` if you cite burst dates (a burst could start in
+years without a single article) and `iwac-analyze topics --config references`
+if you cite its prevalence (rows the language guard excludes were counted).
 
 ## Re-run after the November 2026 hardening (2026-11-16)
 
