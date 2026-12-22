@@ -65,21 +65,16 @@ sys.path.insert(0, os.path.dirname(_THIS_DIR))
 from _common import (  # noqa: E402
     load_environment,
     display_text_stats,
-    confirm_full_recompute,
     PRIVATE_REPO_ID,
     add_update_mode_args,
-    ensure_hf_token,
-    load_hub_dataset,
+    compared_outcome,
     map_with_progress,
-    print_dry_run_panel,
-    push_dataset,
     reorder_columns_after,
-    resolve_config,
-    resolve_update_mode,
+    run_column_stage,
 )
 from iwac_common.text_utils import tokenize_words, language_labels, TOKENIZER_VERSION  # noqa: E402
 from iwac_common.enrichment import (  # noqa: E402
-    changed_row_count, config_fingerprint, fingerprint, provenance_columns, config_json,
+    Provenance, config_fingerprint, config_json, fingerprint,
 )
 
 # Disable symlinks warning from huggingface_hub
@@ -223,7 +218,9 @@ def metric_settings(window_size: int) -> Dict[str, Dict[str, Any]]:
                           "tokenizer_language": "row language"},
         READABILITY_COLUMN: {
             "metric": "French Flesch", "language_policy": "monolingual-fr",
-            "textstat": version("textstat"), "textstat_lang": READABILITY_TEXTSTAT_LANG,
+            # pyphen supplies the French syllable counts textstat averages.
+            "textstat": version("textstat"), "pyphen": version("pyphen"),
+            "textstat_lang": READABILITY_TEXTSTAT_LANG,
             "min_words": MIN_READABILITY_WORDS, "min_sentences": MIN_READABILITY_SENTENCES,
             "max_words_per_sentence": MAX_WORDS_PER_SENTENCE,
         },
@@ -281,19 +278,11 @@ def compute_metrics_batch(
     settings = {richness_col: settings[RICHNESS_COLUMN], readability_col: settings[READABILITY_COLUMN]}
     configs = {column: config_fingerprint(value) for column, value in settings.items()}
     descriptions = {column: config_json(value) for column, value in settings.items()}
-    for column in configs:
-        batch[f"{column}_config_json"] = [None] * len(texts)
-    hashes = {column: provenance_columns(column) for column in configs}
-    previous = {name: list(batch.get(name, [None] * len(texts)))
-                for columns in hashes.values() for name in columns}
-    for name in previous:
-        batch[name] = list(previous[name])
+    provenance = {column: Provenance.read(batch, column, len(texts)) for column in configs}
 
     def needs(column: str, row: int, input_hash: str) -> bool:
-        if update_mode != "missing":
-            return True
-        input_col, config_col = hashes[column]
-        return previous[input_col][row] != input_hash or previous[config_col][row] != configs[column]
+        return (update_mode != "missing"
+                or not provenance[column].matches(row, input_hash, configs[column]))
 
     for i, text in enumerate(texts):
         text_str = str(text) if text is not None else ""
@@ -329,14 +318,15 @@ def compute_metrics_batch(
                     readability_failed = True
             readability_results[i] = result
         for column in configs:
-            input_col, config_col = hashes[column]
-            successful = not (column == readability_col and readability_failed)
-            batch[input_col][i] = input_hash if successful else None
-            batch[config_col][i] = configs[column] if successful else None
-            batch[f"{column}_config_json"][i] = descriptions[column] if successful else None
+            if column == readability_col and readability_failed:
+                provenance[column].clear(i)
+            else:
+                provenance[column].record(i, input_hash, configs[column], descriptions[column])
 
     batch[richness_col] = richness_results
     batch[readability_col] = readability_results
+    for stored in provenance.values():
+        batch.update(stored.columns())
     return batch
 
 
@@ -364,7 +354,7 @@ def output_columns() -> List[str]:
     """The metric columns plus the private provenance columns written with them."""
     names = list(METRIC_COLUMNS)
     for column in METRIC_COLUMNS:
-        names += [*provenance_columns(column), f"{column}_config_json"]
+        names += Provenance.names(column)
     return names
 
 
@@ -476,82 +466,36 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     return args
 
 
-def push_metrics(ds, *, args, config_name: str, update_mode: str, token: str,
-                 source_revision: Optional[str], changed: int) -> int:
-    commit_message = (
-        f"Add/update '{RICHNESS_COLUMN}' (MATTR, window={args.window_size}, tokenizer "
-        f"v{TOKENIZER_VERSION}) and '{READABILITY_COLUMN}' (French Flesch, textstat "
-        f"{version('textstat')}, monolingual-French rows with >= {MIN_READABILITY_WORDS} words) "
-        f"from '{TEXT_COLUMN}' (config: {config_name}, mode: {update_mode})"
-    )
-    if not push_dataset(
-        ds,
-        repo_id=args.repo,
-        config_name=config_name,
-        commit_message=commit_message,
-        token=token,
-        max_shard_size=args.max_shard_size,
-        console=console,
-        expected_revision=source_revision,
-    ):
-        return 1
-    console.print(Panel(
-        f"[green]✓[/green] {RICHNESS_COLUMN}, {READABILITY_COLUMN} written for "
-        f"[bold]{config_name}[/bold]\n"
-        f"[dim]Rows changed: {changed:,} of {len(ds):,} · MATTR window: {args.window_size} tokens · "
-        f"Repository: {args.repo}\n"
-        "Remember: the public dataset only changes when "
-        "post-processing/publish_public.py is re-run.[/dim]",
-        title="[bold green]Done[/bold green]",
-        border_style="green",
-    ))
-    return 0
-
-
 def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
 
-    token = ensure_hf_token(console=console)
-    config_name = resolve_config(
-        args.repo, token=token, cli_config=args.config,
-        restrict_to=LEXICAL_SUBSETS, console=console,
+    def describe(config_name: str, update_mode: str) -> None:
+        display_config_panel(args.repo, config_name, update_mode, args.batch_size,
+                             args.window_size, args.dry_run)
+
+    def compute(ds, config_name: str, update_mode: str):
+        if update_mode == "missing":
+            console.print("[blue]→[/blue] Rows whose provenance matches the current text, language "
+                          "and configuration are kept; every other row is recomputed.")
+        display_text_stats(ds[TEXT_COLUMN], TEXT_COLUMN, console=console)
+        processed, error_counter = compute_metrics(
+            ds, update_mode=update_mode, window_size=args.window_size, batch_size=args.batch_size,
+        )
+        report_counters(error_counter, args.window_size)
+        processed = reorder_columns_after(processed, METRIC_COLUMNS, "nb_mots", console=console)
+        print_sample(processed)
+        return compared_outcome(ds, processed, output_columns(), console=console)
+
+    return run_column_stage(
+        args, console=console, subsets=LEXICAL_SUBSETS, source_column=TEXT_COLUMN,
+        outputs=METRIC_COLUMNS, compute=compute, describe=describe,
+        commit_message=lambda config_name, update_mode: (
+            f"Add/update '{RICHNESS_COLUMN}' (MATTR, window={args.window_size}, tokenizer "
+            f"v{TOKENIZER_VERSION}) and '{READABILITY_COLUMN}' (French Flesch, textstat "
+            f"{version('textstat')}, monolingual-French rows with >= {MIN_READABILITY_WORDS} words) "
+            f"from '{TEXT_COLUMN}' (config: {config_name}, mode: {update_mode})"
+        ),
     )
-    update_mode = resolve_update_mode(args, console=console)
-    display_config_panel(args.repo, config_name, update_mode, args.batch_size,
-                         args.window_size, args.dry_run)
-
-    ds = load_hub_dataset(args.repo, config_name, token=token, console=console)
-    source_revision = getattr(ds, "_iwac_source_revision", None)
-    if TEXT_COLUMN not in ds.column_names:
-        console.print(f"[red]✗[/red] Source column '{TEXT_COLUMN}' not found in dataset.")
-        console.print(f"[yellow]ℹ[/yellow] Available columns: {', '.join(ds.column_names)}")
-        return 1
-    if not confirm_full_recompute(args, update_mode, f"{RICHNESS_COLUMN} and {READABILITY_COLUMN}"):
-        console.print("[yellow]ℹ[/yellow] Cancelled; existing metrics kept.")
-        return 0
-    if update_mode == "missing":
-        console.print("[blue]→[/blue] Rows whose provenance matches the current text, language "
-                      "and configuration are kept; every other row is recomputed.")
-    display_text_stats(ds[TEXT_COLUMN], TEXT_COLUMN, console=console)
-
-    processed, error_counter = compute_metrics(
-        ds, update_mode=update_mode, window_size=args.window_size, batch_size=args.batch_size,
-    )
-    report_counters(error_counter, args.window_size)
-    processed = reorder_columns_after(processed, METRIC_COLUMNS, "nb_mots", console=console)
-    print_sample(processed)
-    changed = changed_row_count(ds, processed, output_columns())
-    console.print(f"[blue]→[/blue] Rows whose metrics or provenance change: [bold]{changed:,}[/bold]")
-
-    if args.dry_run:
-        print_dry_run_panel(repo_id=args.repo, config_name=config_name, n_rows=len(processed),
-                            extra=f"[dim]Rows that would change: {changed:,}[/dim]", console=console)
-        return 0
-    if not changed:
-        console.print("[green]✓[/green] Every metric and its provenance are already current. Nothing to push.")
-        return 0
-    return push_metrics(processed, args=args, config_name=config_name, update_mode=update_mode,
-                        token=token, source_revision=source_revision, changed=changed)
 
 
 if __name__ == "__main__":

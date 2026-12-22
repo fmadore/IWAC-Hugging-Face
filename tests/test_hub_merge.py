@@ -189,6 +189,34 @@ class TestShrinkGuard:
         out = merge_with_hub_dataset(_new(50), "repo", "articles", allow_shrink=True)
         assert len(out) == 50
 
+    def _printed(self, existing_n, new_n, how="left", **kwargs):
+        from io import StringIO
+        from rich.console import Console
+
+        buffer = StringIO()
+        merge_with_hub_dataset(_new(new_n), "repo", "articles", how=how,
+                               console=Console(file=buffer, width=400), **kwargs)
+        return buffer.getvalue()
+
+    def test_rows_dropped_below_the_threshold_are_named(self, hub):
+        """A left merge used to lose up to 5 % of a subset without a word."""
+        hub(_existing(100))
+        printed = self._printed(100, 97)
+        assert "3 Hub row(s) are absent from this Omeka fetch" in printed
+        assert "98, 99, 100" in printed
+
+    def test_a_long_list_is_cut_on_screen_and_complete_in_the_log(self, hub, caplog):
+        hub(_existing(100))
+        printed = self._printed(100, 40, allow_shrink=True)
+        assert "60 Hub row(s)" in printed and "and 10 more" in printed
+        assert caplog.text.count(", ") == 59
+
+    def test_nothing_is_reported_when_every_row_is_accounted_for(self, hub):
+        hub(_existing(100))
+        assert "absent from this" not in self._printed(100, 100)
+        # A failed mapper's row is retained, not dropped.
+        assert "absent from this" not in self._printed(100, 99, preserve_existing_ids=["100"])
+
     def test_no_existing_data_never_trips(self, hub):
         hub(pd.DataFrame())
         out = merge_with_hub_dataset(_new(2), "repo", "articles")

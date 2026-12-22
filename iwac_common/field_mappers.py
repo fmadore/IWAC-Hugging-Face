@@ -1,9 +1,7 @@
 """Shared Omeka → flat-record field helpers.
 
-Extracted from helper functions that were duplicated verbatim across the 6
-upload scripts. Subset-specific helpers (``_get_iwac_identifier``,
-``_get_value_with_lang``, ``_get_resource_class``, etc.) intentionally stay in
-their original scripts.
+Shared by the seven upload scripts. Helpers used by a single subset
+(``_get_resource_class``, ``split_doi_and_urls``, …) stay in its script.
 """
 
 from __future__ import annotations

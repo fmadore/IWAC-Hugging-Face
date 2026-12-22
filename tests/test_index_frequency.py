@@ -445,3 +445,30 @@ class TestColumnPrunedHubRead:
                                   columns=["o:id", "subject"])
         assert list(df.columns) == ["o:id", "subject"]
         assert calls[0]["revision"] == "abc"
+
+
+class TestUnresolvedAuthorities:
+    """A link to a record no upload fetches is counted for nobody: say so."""
+
+    def _attach(self, rows):
+        from io import StringIO
+        from rich.console import Console
+
+        buffer = StringIO()
+        index = pd.DataFrame({"o:id": ["10"], "Titre": ["Dakar"]})
+        frames = {"articles": _frame(rows), "publications": EMPTY, "references": EMPTY}
+        out = idx.attach_frequency_stats(index, frames, Console(file=buffer, width=300))
+        return out, " ".join(buffer.getvalue().split())
+
+    def test_linked_ids_missing_from_the_index_are_listed(self):
+        out, printed = self._attach([
+            {"o:id": "1", "spatial": "Dakar|Porga", "spatial_ids": "10|99"},
+            {"o:id": "2", "spatial": "Porga", "spatial_ids": "99"},
+        ])
+        assert out["frequency"].tolist() == [1]
+        assert "1 linked authorities absent from the index (2 item links not counted)" in printed
+        assert "/item/99" in printed
+
+    def test_nothing_is_printed_when_every_link_resolves(self):
+        _, printed = self._attach([{"o:id": "1", "spatial": "Dakar", "spatial_ids": "10"}])
+        assert printed == ""

@@ -35,11 +35,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numpy as np
 import pandas as pd
+from rich import box
 from rich.console import Console
+from rich.table import Table
 from iwac_common.omeka_client import (
     OmekaApiClient,
     fetch_iiif_thumbnail_url,
     iiif_thumbnail_visible,
+    item_page_url,
     item_page_url_for,
 )
 from iwac_common.field_mappers import (
@@ -464,7 +467,44 @@ async def load_reference_datasets(
     return dict(zip(names, frames))
 
 
-def attach_frequency_stats(new_df: pd.DataFrame, frames: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+def report_unresolved_authorities(
+    stats: Mapping[str, Mapping[str, Any]], index_ids: Set[str], console: Console,
+    *, limit: int = 10,
+) -> Dict[str, int]:
+    """List linked authorities that no index row holds: ``{o:id: item count}``.
+
+    Their occurrences are counted for nobody. The usual cause is an Omeka
+    authority without a resource class, which no upload fetches (2,738 of them
+    in December 2026); when it duplicates an indexed authority, that one's
+    ``frequency`` is too low. Joining by title instead would merge homonyms
+    ("A. B."), so the fix is on Omeka: give the record a class or merge it.
+    """
+    missing = {i: int(s["frequency"]) for i, s in stats.items() if i not in index_ids}
+    if not missing:
+        return missing
+    ranked = sorted(missing.items(), key=lambda pair: (-pair[1], pair[0]))
+    table = Table(
+        title=f"{len(missing):,} linked authorities absent from the index "
+              f"({sum(missing.values()):,} item links not counted)",
+        box=box.SIMPLE,
+    )
+    table.add_column("Authority", style="yellow")
+    table.add_column("Items", justify="right")
+    for authority_id, count in ranked[:limit]:
+        table.add_row(item_page_url(authority_id), f"{count:,}")
+    if len(ranked) > limit:
+        table.add_row(f"… {len(ranked) - limit:,} more", "")
+    console.print(table)
+    console.print(
+        "[yellow]⚠[/yellow] Check their resource class on Omeka: a record without one "
+        "is never fetched, and a duplicate lowers the frequency of the indexed record."
+    )
+    return missing
+
+
+def attach_frequency_stats(
+    new_df: pd.DataFrame, frames: Mapping[str, pd.DataFrame], console: Optional[Console] = None,
+) -> pd.DataFrame:
     """Add ``frequency``/``first_occurrence``/``last_occurrence``/``countries``
     to the index rows, keyed by each row's ``o:id``."""
     title_to_ids: Dict[str, List[str]] = defaultdict(list)
@@ -479,6 +519,7 @@ def attach_frequency_stats(new_df: pd.DataFrame, frames: Mapping[str, pd.DataFra
         resolve=make_authority_resolver(title_to_ids),
     )
     ids = new_df["o:id"].astype(str)
+    report_unresolved_authorities(stats, set(ids), console or Console())
     empty = {'frequency': 0, 'first_occurrence': '', 'last_occurrence': '', 'countries': ''}
     for column in ("frequency", "first_occurrence", "last_occurrence", "countries"):
         new_df[column] = [stats.get(i, empty)[column] for i in ids]
@@ -500,7 +541,7 @@ async def _attach_frequency_stats(
     revision: Dict[str, str] = {}
     frames = await load_reference_datasets(token, repo, console=api.console, revision_out=revision)
     api.console.print("[blue]→[/blue] Attaching frequency statistics to index records...")
-    new_df = attach_frequency_stats(new_df, frames)
+    new_df = attach_frequency_stats(new_df, frames, api.console)
     # The push must be parented on the revision the aggregates describe (#64):
     # a content write landing before the merge then conflicts, not ships stale.
     new_df.attrs[HUB_INPUT_REVISION_ATTR] = revision["revision"]

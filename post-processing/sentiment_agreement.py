@@ -63,7 +63,8 @@ Usage
 
 The default run is report-only: metrics are printed and saved to
 ``analyses/output/sentiment_agreement_<config>_g<generation>.json``. Nothing is pushed
-to the Hub unless --push is given.
+to the Hub unless --push is given, nor when the Hub already holds the same
+consensus columns.
 """
 from __future__ import annotations
 
@@ -74,7 +75,7 @@ import sys
 from collections import Counter
 from datetime import datetime
 from itertools import combinations
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, NamedTuple, Optional
 
 import numpy as np
 import pandas as pd
@@ -84,26 +85,22 @@ try:
     from iwac_pipeline.processing._common import (  # noqa: E402
         PRIVATE_REPO_ID,
         SOURCE_CHOICES,
-        add_columns_by_id,
         ensure_hf_token,
         load_environment,
-        load_hub_dataset,
         load_subset_dataframe,
         normalize_source,
-        push_dataset,
+        push_computed_columns,
         write_run_manifest,
     )
 except ModuleNotFoundError:  # source scripts before editable installation
     from _common import (  # noqa: E402
         PRIVATE_REPO_ID,
         SOURCE_CHOICES,
-        add_columns_by_id,
         ensure_hf_token,
         load_environment,
-        load_hub_dataset,
         load_subset_dataframe,
         normalize_source,
-        push_dataset,
+        push_computed_columns,
         write_run_manifest,
     )
 
@@ -400,7 +397,7 @@ def combine_disagreement(flags: Dict[str, pd.Series], assessable: Dict[str, pd.S
 # ---------------------------------------------------------------------------
 
 
-def main() -> int:
+def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Inter-model sentiment agreement across the annotator panel + consensus columns. "
                     "Report-only by default (nothing is written); pass --push to add the "
@@ -425,6 +422,163 @@ def main() -> int:
              "measures the rewrite as well as the models.",
     )
     parser.add_argument("--max-shard-size", default="1GB")
+    return parser
+
+
+class DimensionResult(NamedTuple):
+    """One dimension's report entry, consensus column and dispute flags."""
+
+    report: Dict[str, Any]
+    consensus: pd.Series
+    disputed: pd.Series
+    assessable: pd.Series
+
+
+def pairwise_metrics(ordinal: pd.DataFrame, scale: List[int]) -> Dict[str, Dict[str, Any]]:
+    """Exact agreement and Cohen's kappa for each pair of raters.
+
+    Kappa weights are anchored to the dimension's full theoretical ``scale``
+    (not just the observed categories), so values are comparable across
+    pairs and dimensions.
+    """
+    metrics = {}
+    for m1, m2 in combinations(ordinal.columns, 2):
+        a, b = ordinal[m1].to_numpy(), ordinal[m2].to_numpy()
+        both = ~(np.isnan(a) | np.isnan(b))
+        metrics[f"{m1}-{m2}"] = {
+            "n": int(both.sum()),
+            "exact_agreement": float(np.mean(a[both] == b[both])) if both.any() else None,
+            "kappa": cohen_kappa(a, b, weighted=False, scale=scale),
+            "kappa_weighted_quadratic": cohen_kappa(a, b, weighted=True, scale=scale),
+        }
+    return metrics
+
+
+def analyse_dimension(df: pd.DataFrame, models: List[str], dim_key: str, template: str,
+                      mapping: Optional[Dict[str, int]]) -> DimensionResult:
+    """Agreement metrics and consensus of one dimension across ``models``."""
+    cols = [template.format(m=m) for m in models]
+    # Subjectivité is the one dimension whose column type varies by
+    # generation (integer vs label), so it gets the union converter.
+    ordinal = pd.DataFrame({
+        m: subjectivite_ordinal(df[c]) if dim_key == "subjectivite" else to_ordinal(df[c], mapping)
+        for m, c in zip(models, cols)
+    })
+    n_ratings = ordinal.notna().sum(axis=1)
+    off_scale = NON_APPLICABLE_DIMENSIONS.get(dim_key, ())
+    # Counts on the ordinal scale. For polarité a valid "Non applicable"
+    # vote is off that scale, so it is split out of n_missing_by_model
+    # rather than counted as an unannotated row.
+    non_applicable = {
+        m: int(df[c].astype("string").str.strip().isin(off_scale).sum()) for m, c in zip(models, cols)
+    }
+    units = [row[~np.isnan(row)].tolist() for row in ordinal.to_numpy()]
+    full_rows = ordinal.dropna()
+    # Keys say "all", not "all_3": the panel is no longer fixed at three.
+    report = {
+        "n_rated_by_all": int(ordinal.notna().all(axis=1).sum()),
+        "n_missing_by_model": {m: int(ordinal[m].isna().sum()) - non_applicable[m] for m in models},
+        "n_less_than_two_ratings": int((n_ratings < 2).sum()),
+        "n_rated_by_2plus": int((n_ratings >= 2).sum()),
+        "exact_agreement_all": (float((full_rows.nunique(axis=1) == 1).mean())
+                                if len(full_rows) else None),
+        "primary_coefficient": "krippendorff_alpha_ordinal",
+        **{f"krippendorff_alpha_{metric}": krippendorff_alpha(units, metric=metric)
+           for metric in ("ordinal", "interval", "nominal")},
+        "pairwise": pairwise_metrics(
+            ordinal, sorted(mapping.values()) if mapping is not None else SUBJECTIVITY_SCALE),
+    }
+    if off_scale:
+        report["n_non_applicable_by_model"] = non_applicable
+
+    if mapping is None:
+        return DimensionResult(report, *score_consensus(ordinal))
+    # "Non applicable" is a polarité answer only; the centralité scale has its
+    # own floor ("Non abordé").
+    valid_labels = {*mapping, *off_scale}
+    raw_votes = df[cols].apply(
+        lambda r: [v for v in label_votes(r, cols) if v in valid_labels], axis=1
+    )
+    if off_scale:
+        # Off the ordinal scale, so the scale metrics cannot see a
+        # label-vs-"Non applicable" disagreement; this can.
+        report["krippendorff_alpha_nominal_incl_non_applicable"] = krippendorff_alpha(
+            list(raw_votes), metric="nominal")
+        report["n_units_incl_non_applicable"] = int((raw_votes.map(len) >= 2).sum())
+    return DimensionResult(report, *label_consensus(raw_votes))
+
+
+def print_dimension(dim_key: str, report: Dict[str, Any], n_models: int) -> None:
+    table = Table(title=f"Dimension: {dim_key}", box=box.ROUNDED)
+    table.add_column("Metric", style="cyan")
+    table.add_column("Value", style="green", justify="right")
+    table.add_row(f"Rows rated by all {n_models}", f"{report['n_rated_by_all']:,}")
+    if report["exact_agreement_all"] is not None:
+        table.add_row(f"Exact agreement (all {n_models})", f"{report['exact_agreement_all']:.1%}")
+    for key, label in (
+        ("ordinal", "ordinal, primary"), ("interval", "interval"), ("nominal", "nominal"),
+        ("nominal_incl_non_applicable", "nominal, incl. Non applicable"),
+    ):
+        alpha = report.get(f"krippendorff_alpha_{key}")
+        if alpha is not None:
+            table.add_row(f"Krippendorff α ({label})", f"{alpha:.3f}")
+    for pair, pm in report["pairwise"].items():
+        k, kw, ex = pm["kappa"], pm["kappa_weighted_quadratic"], pm["exact_agreement"]
+        table.add_row(
+            pair, f"κ={k:.3f}  κ_w={kw:.3f}  agree={ex:.1%}" if None not in (k, kw, ex) else "n/a",
+        )
+    console.print(table)
+
+
+def consensus_summary(results: Dict[str, DimensionResult], disagreement: pd.Series,
+                      columns: List[str], n_models: int) -> Dict[str, Any]:
+    n_assessable = int(disagreement.notna().sum())
+    n_disputed = int((disagreement.notna() & disagreement.ne("")).sum())
+    return {
+        "columns": columns,
+        "panel_size": n_models,
+        "rows_with_two_plus_ratings": n_assessable,
+        "rows_with_fewer_than_two_ratings": int(len(disagreement) - n_assessable),
+        "rows_with_any_disagreement": n_disputed,
+        # Denominator: rows with at least two valid ratings on some dimension.
+        "share_with_any_disagreement": n_disputed / n_assessable if n_assessable else None,
+        "disagreement_breakdown": {
+            dim: {"disputed": int(result.disputed.sum()),
+                  "assessable": int(result.assessable.sum()),
+                  "share": (float(result.disputed.sum() / result.assessable.sum())
+                            if result.assessable.any() else None)}
+            for dim, result in results.items()
+        },
+        "dispute_rule": {
+            "polarite/centralite": "no label held by more than half of >= 2 votes",
+            "subjectivite": "score range >= 2 among >= 2 ratings",
+            "comparability": (
+                "The range rule fires more often the more raters a row has, so "
+                "dispute rates are not comparable across generations with "
+                f"different panel sizes (this run: {n_models} models)."
+            ),
+        },
+    }
+
+
+def print_consensus(summary: Dict[str, Any]) -> None:
+    console.print(Panel(
+        f"Rows with at least one disputed dimension: [bold]{summary['rows_with_any_disagreement']:,}[/bold] "
+        f"of {summary['rows_with_two_plus_ratings']:,} rated by ≥ 2 models "
+        f"({summary['share_with_any_disagreement'] or 0:.1%}); "
+        f"{summary['rows_with_fewer_than_two_ratings']:,} rows with < 2 ratings get no consensus\n"
+        + "\n".join(
+            f"  [cyan]{dim}[/cyan]: {counts['disputed']:,} disputed of {counts['assessable']:,}"
+            for dim, counts in summary["disagreement_breakdown"].items()
+        )
+        + f"\n[dim]Dispute rates depend on panel size ({summary['panel_size']} models); "
+          "do not compare them across generations.[/dim]",
+        title="Consensus / Disagreement", border_style="blue",
+    ))
+
+
+def main() -> int:
+    parser = build_arg_parser()
     args = parser.parse_args()
     args.source = normalize_source(args.source)
 
@@ -477,171 +631,29 @@ def main() -> int:
         "dimensions": {},
     }
 
+    results: Dict[str, DimensionResult] = {}
     consensus_frame = pd.DataFrame(index=df.index)
-    disagreement_flags: Dict[str, pd.Series] = {}
-    assessable: Dict[str, pd.Series] = {}
+    for dim_key, template, mapping in DIMENSIONS:
+        result = results[dim_key] = analyse_dimension(df, models, dim_key, template, mapping)
+        report["dimensions"][dim_key] = result.report
+        name = "consensus_subjectivite_score" if mapping is None else f"consensus_{dim_key}"
+        consensus_frame[name] = result.consensus
+        print_dimension(dim_key, result.report, len(models))
 
-    for dim_key, tpl, mapping in DIMENSIONS:
-        cols = [tpl.format(m=m) for m in models]
-        # Subjectivité is the one dimension whose column type varies by
-        # generation (integer vs label), so it gets the union converter.
-        convert = subjectivite_ordinal if dim_key == "subjectivite" else (
-            lambda s, _map=mapping: to_ordinal(s, _map)
-        )
-        ordinal = pd.DataFrame({m: convert(df[c]) for m, c in zip(models, cols)})
-        n_full = int(ordinal.notna().all(axis=1).sum())
-        n_any2 = int((ordinal.notna().sum(axis=1) >= 2).sum())
-
-        # --- metrics ---
-        # Anchor kappa weights to the dimension's full theoretical scale
-        # (not just observed categories), so values are comparable across
-        # pairs/dimensions.
-        full_scale = sorted(mapping.values()) if mapping is not None else SUBJECTIVITY_SCALE
-        pair_metrics = {}
-        for m1, m2 in combinations(models, 2):
-            a, b = ordinal[m1].to_numpy(), ordinal[m2].to_numpy()
-            both = ~(np.isnan(a) | np.isnan(b))
-            exact = float(np.mean(a[both] == b[both])) if both.any() else None
-            pair_metrics[f"{m1}-{m2}"] = {
-                "n": int(both.sum()),
-                "exact_agreement": exact,
-                "kappa": cohen_kappa(a, b, weighted=False, scale=full_scale),
-                "kappa_weighted_quadratic": cohen_kappa(a, b, weighted=True, scale=full_scale),
-            }
-
-        units = [row[~np.isnan(row)].tolist() for row in ordinal.to_numpy()]
-        alpha_ordinal = krippendorff_alpha(units, metric="ordinal")
-        alpha_interval = krippendorff_alpha(units, metric="interval")
-        alpha_nominal = krippendorff_alpha(units, metric="nominal")
-
-        full_rows = ordinal.dropna()
-        all3 = float((full_rows.nunique(axis=1) == 1).mean()) if len(full_rows) else None
-
-        # --- consensus columns ---
-        raw_votes = None
-        if mapping is not None:
-            # "Non applicable" is a polarité answer only; the centralité
-            # scale has its own floor ("Non abordé").
-            valid_labels = {*mapping, *(NON_APPLICABLE_DIMENSIONS.get(dim_key, ()))}
-            raw_votes = df[cols].apply(
-                lambda r: [v for v in label_votes(r, cols) if v in valid_labels], axis=1
-            )
-            consensus, disagreement_flags[dim_key], assessable[dim_key] = label_consensus(raw_votes)
-            consensus_frame[f"consensus_{dim_key}"] = consensus
-        else:
-            consensus, disagreement_flags[dim_key], assessable[dim_key] = score_consensus(ordinal)
-            consensus_frame["consensus_subjectivite_score"] = consensus
-
-        # Keys say "all", not "all_3": the panel is no longer fixed at three.
-        # Counts on the ordinal scale. For polarité a valid "Non applicable"
-        # vote is off that scale, so it is split out of n_missing_by_model
-        # rather than counted as an unannotated row.
-        non_applicable = {m: 0 for m in models}
-        if dim_key in NON_APPLICABLE_DIMENSIONS:
-            for m, c in zip(models, cols):
-                non_applicable[m] = int(df[c].astype("string").str.strip().eq("Non applicable").sum())
-        report["dimensions"][dim_key] = {
-            "n_rated_by_all": n_full,
-            "n_missing_by_model": {m: int(ordinal[m].isna().sum()) - non_applicable[m] for m in models},
-            "n_less_than_two_ratings": int((ordinal.notna().sum(axis=1) < 2).sum()),
-            "n_rated_by_2plus": n_any2,
-            "exact_agreement_all": all3,
-            "primary_coefficient": "krippendorff_alpha_ordinal",
-            "krippendorff_alpha_ordinal": alpha_ordinal,
-            "krippendorff_alpha_interval": alpha_interval,
-            "krippendorff_alpha_nominal": alpha_nominal,
-            "pairwise": pair_metrics,
-        }
-        if dim_key in NON_APPLICABLE_DIMENSIONS:
-            report["dimensions"][dim_key]["n_non_applicable_by_model"] = non_applicable
-        alpha_with_na = None
-        if dim_key == "polarite" and raw_votes is not None:
-            # "Non applicable" is off the ordinal scale, so the scale metrics
-            # cannot see a label-vs-"Non applicable" disagreement; this can.
-            alpha_with_na = krippendorff_alpha(list(raw_votes), metric="nominal")
-            report["dimensions"][dim_key].update({
-                "krippendorff_alpha_nominal_incl_non_applicable": alpha_with_na,
-                "n_units_incl_non_applicable": int((raw_votes.map(len) >= 2).sum()),
-            })
-
-        # --- display ---
-        table = Table(title=f"Dimension: {dim_key}", box=box.ROUNDED)
-        table.add_column("Metric", style="cyan")
-        table.add_column("Value", style="green", justify="right")
-        table.add_row(f"Rows rated by all {len(models)}", f"{n_full:,}")
-        if all3 is not None:
-            table.add_row(f"Exact agreement (all {len(models)})", f"{all3:.1%}")
-        if alpha_ordinal is not None:
-            table.add_row("Krippendorff α (ordinal, primary)", f"{alpha_ordinal:.3f}")
-        if alpha_interval is not None:
-            table.add_row("Krippendorff α (interval)", f"{alpha_interval:.3f}")
-        if alpha_nominal is not None:
-            table.add_row("Krippendorff α (nominal)", f"{alpha_nominal:.3f}")
-        if alpha_with_na is not None:
-            table.add_row("Krippendorff α (nominal, incl. Non applicable)", f"{alpha_with_na:.3f}")
-        for pair, pm in pair_metrics.items():
-            kw = pm["kappa_weighted_quadratic"]
-            k = pm["kappa"]
-            ex = pm["exact_agreement"]
-            table.add_row(
-                f"{pair}",
-                f"κ={k:.3f}  κ_w={kw:.3f}  agree={ex:.1%}" if None not in (k, kw, ex) else "n/a",
-            )
-        console.print(table)
-
-    dim_keys = [dim for dim, _, _ in DIMENSIONS]
-    disagreement = combine_disagreement(disagreement_flags, assessable, dim_keys)
+    disagreement = combine_disagreement(
+        {dim: r.disputed for dim, r in results.items()},
+        {dim: r.assessable for dim, r in results.items()}, list(results),
+    )
     consensus_frame["sentiment_disagreement"] = disagreement
-
-    n_assessable = int(disagreement.notna().sum())
-    n_disputed = int((disagreement.notna() & disagreement.ne("")).sum())
-    share = n_disputed / n_assessable if n_assessable else None
     if gen is not None:
         consensus_frame["instrument_id"] = instrument_id(gen)
         consensus_frame = consensus_frame.rename(columns=consensus_columns(gen))
     else:
         # Cross-generation comparison is report-only and explicitly identified.
         consensus_frame["instrument_id"] = "cross-generation-comparison"
-
-    report["consensus"] = {
-        "columns": list(consensus_frame.columns),
-        "panel_size": len(models),
-        "rows_with_two_plus_ratings": n_assessable,
-        "rows_with_fewer_than_two_ratings": int(len(df) - n_assessable),
-        "rows_with_any_disagreement": n_disputed,
-        # Denominator: rows with at least two valid ratings on some dimension.
-        "share_with_any_disagreement": share,
-        "disagreement_breakdown": {
-            dim: {"disputed": int(disagreement_flags[dim].sum()),
-                  "assessable": int(assessable[dim].sum()),
-                  "share": (float(disagreement_flags[dim].sum() / assessable[dim].sum())
-                            if assessable[dim].any() else None)}
-            for dim in dim_keys
-        },
-        "dispute_rule": {
-            "polarite/centralite": "no label held by more than half of >= 2 votes",
-            "subjectivite": "score range >= 2 among >= 2 ratings",
-            "comparability": (
-                "The range rule fires more often the more raters a row has, so "
-                "dispute rates are not comparable across generations with "
-                f"different panel sizes (this run: {len(models)} models)."
-            ),
-        },
-    }
-
-    console.print(Panel(
-        f"Rows with at least one disputed dimension: [bold]{n_disputed:,}[/bold] "
-        f"of {n_assessable:,} rated by ≥ 2 models ({share or 0:.1%}); "
-        f"{len(df) - n_assessable:,} rows with < 2 ratings get no consensus\n"
-        + "\n".join(
-            f"  [cyan]{dim}[/cyan]: {int(disagreement_flags[dim].sum()):,} disputed "
-            f"of {int(assessable[dim].sum()):,}"
-            for dim in dim_keys
-        )
-        + f"\n[dim]Dispute rates depend on panel size ({len(models)} models); "
-          "do not compare them across generations.[/dim]",
-        title="Consensus / Disagreement", border_style="blue",
-    ))
+    report["consensus"] = consensus_summary(
+        results, disagreement, list(consensus_frame.columns), len(models))
+    print_consensus(report["consensus"])
 
     # --- save report ---
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -664,38 +676,18 @@ def main() -> int:
         return 0
 
     console.print("\n[bold cyan]Pushing consensus columns to the Hub...[/bold cyan]")
-    ds = load_hub_dataset(
-        args.repo,
-        args.config,
-        token=token,
-        console=console,
-        revision=source_revision,
-    )
-    values_frame = pd.concat(
-        [df[["o:id"]].reset_index(drop=True), consensus_frame.reset_index(drop=True)],
-        axis=1,
-    )
     import pyarrow as pa
 
     renames = consensus_columns(gen)
-    types = {renames[name]: pa.type_for_alias(alias) for name, alias in CONSENSUS_TYPES.items()}
-    updated = add_columns_by_id(ds, values_frame, types=types)
-    if push_dataset(
-        updated,
-        repo_id=args.repo,
-        config_name=args.config,
-        token=token,
-        max_shard_size=args.max_shard_size,
+    return push_computed_columns(
+        args, pd.concat([df[["o:id"]], consensus_frame], axis=1),
+        {renames[name]: pa.type_for_alias(alias) for name, alias in CONSENSUS_TYPES.items()},
+        token=token, source_revision=source_revision, console=console,
         commit_message=(
             "Add AI sentiment consensus columns "
             f"({', '.join(consensus_frame.columns)}) from model agreement analysis"
         ),
-        console=console,
-        expected_revision=source_revision,
-    ):
-        console.print("[green]✓[/green] Pushed.")
-        return 0
-    return 1
+    )
 
 
 if __name__ == "__main__":

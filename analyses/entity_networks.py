@@ -37,7 +37,7 @@ Usage
 -----
     python analyses/entity_networks.py [--source hub|local] [--revision SHA] [--min-node-count 10]
         [--min-edge-weight 3] [--country Bénin] [--year-from 2000] [--year-to 2020]
-        [--types Personne Organisation] [--ids-file cohort.csv] [--top-edges 25]
+        [--types Personnes Organisations] [--ids-file cohort.csv] [--top-edges 25]
 """
 from __future__ import annotations
 
@@ -54,7 +54,8 @@ import pandas as pd
 try:
     from iwac_pipeline.analyses._research import (
         OUTPUT_DIR, add_input_args, apply_ids_filter, date_exclusions, in_window, load_companion,
-        load_input, load_subset_dataframe, point_years, save_reports, write_run_manifest,
+        load_input, load_subset_dataframe, normalize_authority_id, point_years, save_reports,
+        write_run_manifest,
     )
 except ModuleNotFoundError as exc:
     if not (exc.name or "").startswith("iwac_pipeline"):
@@ -62,7 +63,8 @@ except ModuleNotFoundError as exc:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from _research import (  # noqa: E402
         OUTPUT_DIR, add_input_args, apply_ids_filter, date_exclusions, in_window, load_companion,
-        load_input, load_subset_dataframe, point_years, save_reports, write_run_manifest,
+        load_input, load_subset_dataframe, normalize_authority_id, point_years, save_reports,
+        write_run_manifest,
     )
 
 from rich import box  # noqa: E402
@@ -84,21 +86,6 @@ def split_subjects(raw) -> Set[str]:
     if raw is None or (not isinstance(raw, (list, tuple, set)) and pd.isna(raw)):
         return set()
     return {s.strip() for s in str(raw).split("|") if s.strip()}
-
-
-
-def normalize_authority_id(value) -> str:
-    """CSV numeric coercion must not turn the authority key 12 into '12.0'."""
-    if value is None or pd.isna(value):
-        return ""
-    text = str(value).strip()
-    try:
-        number = float(text)
-        if math.isfinite(number) and number.is_integer():
-            return str(int(number))
-    except ValueError:
-        pass
-    return text
 
 
 def authority_lookups(index: pd.DataFrame):
@@ -141,6 +128,24 @@ def resolve_entities(
     if ambiguous is None:
         ambiguous = ambiguous_titles(id_to_title)
     return {title_to_id[t] for t in labels if t in title_to_id and t not in ambiguous}, len(labels)
+
+
+def unresolved_subject_ids(df: pd.DataFrame, id_to_title: Dict[str, str]) -> dict:
+    """Linked subject IDs that the index does not hold, so no analysis can use them.
+
+    Omeka items without a resource class are never fetched into ``index``,
+    yet articles link to them. ``ids`` counts distinct authorities, ``links``
+    article-authority pairs and ``articles`` the rows affected.
+    """
+    links: Counter = Counter()
+    affected = 0
+    for value in df["subject_ids"] if "subject_ids" in df else ():
+        missing = {normalize_authority_id(i) for i in split_subjects(value)} - id_to_title.keys()
+        links.update(missing)
+        affected += bool(missing)
+    ranked = sorted(links.items(), key=lambda item: (-item[1], item[0]))
+    return {"ids": len(links), "links": sum(links.values()), "articles": affected,
+            "most_linked": dict(ranked[:20])}
 
 
 def cooccurrence(entity_sets: Iterable[Iterable[str]]) -> Tuple[Counter, Dict[Tuple[str, str], float], Counter]:
@@ -205,6 +210,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def check_country(df: pd.DataFrame, country: Optional[str]) -> None:
+    """Refuse a ``--country`` no article carries: it would write an empty network."""
+    if not country:
+        return
+    valid = sorted({str(c).strip() for c in df["country"].dropna()} - {""}) if "country" in df else []
+    if country not in valid:
+        raise SystemExit(f"No article has --country {country}; the input has: {', '.join(valid) or 'none'}")
+
+
 def filter_articles(df: pd.DataFrame, args) -> Tuple[pd.DataFrame, pd.Series, dict]:
     """Country and point-year filters; undated rows stay only without a year filter."""
     years, precision = point_years(df["pub_date"] if "pub_date" in df else pd.Series(None, index=df.index))
@@ -225,6 +239,10 @@ def entity_type_filter(entity_type: Dict[str, str], types) -> Optional[Set[str]]
     if not types:
         return None
     wanted = {t.strip().casefold() for t in types}
+    unknown = wanted - {kind.casefold() for kind in entity_type.values()}
+    if unknown:
+        valid = ", ".join(sorted(set(filter(None, entity_type.values())))) or "none"
+        raise SystemExit(f"Unknown --types value(s) {', '.join(sorted(unknown))}; the index has: {valid}")
     return {oid for oid, kind in entity_type.items() if kind.casefold() in wanted}
 
 
@@ -307,6 +325,7 @@ def main() -> None:
     ))
     articles = load_input(args, columns=["o:id", "subject", "subject_ids", "country", "pub_date"],
                           loader=load_subset_dataframe)
+    check_country(articles, args.country)
     articles = apply_ids_filter(articles, args)
     index = load_companion(args, articles, "index", columns=["o:id", "Titre", "Type"],
                            loader=load_subset_dataframe, path=args.index_input)
@@ -323,6 +342,10 @@ def main() -> None:
         considered_tokens += considered
         matched_tokens += len(entities)
         entity_sets.append(entities if allowed is None else entities & allowed)
+    unresolved = unresolved_subject_ids(df, id_to_title)
+    if unresolved["ids"]:
+        console.print(f"[yellow]⚠[/yellow] {unresolved['ids']:,} linked subject IDs are absent from the index; "
+                      f"{unresolved['links']:,} links in {unresolved['articles']:,} articles are left out")
     nodes, edges, tagged = network_tables(entity_sets, years.tolist(), id_to_title, entity_type,
                                           min_node_count=args.min_node_count,
                                           min_edge_weight=args.min_edge_weight)
@@ -334,6 +357,7 @@ def main() -> None:
         "filters": filter_counts, "types": args.types,
         "n_articles": int(len(df)), "n_with_matched_authorities": tagged,
         "n_subject_tokens": considered_tokens, "n_matched_subject_tokens": matched_tokens,
+        "unresolved_subject_ids": unresolved,
         "edge_weight": "Weight = Newman fractional count, sum over shared articles of 1/(m-1) with m the "
                        "article's matched (type-filtered) entities; co_articles = raw shared-article count",
         "edge_ranking": "Weight (fractional), then co_articles",
@@ -345,6 +369,7 @@ def main() -> None:
     }
     save_reports(args, articles, "entity_networks",
                  {"entity_nodes.csv": nodes, "entity_edges.csv": edges}, summary,
+                 inputs={"unresolved_subject_ids": unresolved},
                  writer=write_run_manifest)
     console.print(f"\n[green]✓[/green] Gephi-ready CSVs in [cyan]{args.output_dir}[/cyan]")
 

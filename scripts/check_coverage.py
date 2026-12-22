@@ -8,7 +8,7 @@ from pathlib import Path
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
-    parser.add_argument("--core-min", type=float, default=70)
+    parser.add_argument("--core-min", type=float, default=88)
     args = parser.parse_args()
     files = json.loads(args.report.read_text(encoding="utf-8"))["files"]
     groups = {}

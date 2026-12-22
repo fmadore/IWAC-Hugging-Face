@@ -57,7 +57,9 @@ a numeric topic ID of zero is a valid populated value.
 
 The stable-outlet flag identifies outlets with at least `--min-outlet-year`
 eligible documents **in every year of the requested window**, including years with
-zero records. Outlet IDs are preferred to names and scoped by country. Select a
+zero records. Outlet IDs are preferred to names and scoped by country; a row that
+names a newspaper without its ID takes the ID the same title carries elsewhere in
+that country, when there is only one. Select a
 meaningful year window: the broad default 1900–2100 intentionally yields no stable
 outlets in most research corpora. Use the exported source IDs to re-run an analysis on
 that cohort, compare results with the complete cohort, and discuss the difference:
@@ -93,7 +95,9 @@ A disjoint challenge set oversamples within-generation model disagreements. Supp
 `--difficult-ids expert_flags.txt` to prioritise sources identified as difficult by a
 historian; unknown IDs fail rather than silently disappearing. Selected challenge
 cases have **no probability weight**. A difficult source already selected in the
-probability sample stays there and is not duplicated. `--generation` selects one
+probability sample stays there and is not duplicated. Flagged sources beyond
+`--challenge-size` are on no sheet: the command warns and lists their IDs under
+`expert_flagged.omitted_ids` in the summary. `--generation` selects one
 canonical annotation generation; generations and prompts are never pooled.
 
 The command writes one blank sheet per annotator
@@ -182,9 +186,10 @@ so the positives stay balanced; an item in no family takes a side from the hash
 of its own ID. A pair whose two items fall on different sides is excluded from
 both halves and counted (`pairs_excluded_straddling`), so no item appears in
 both halves. Held-out figures carry bootstrap intervals resampling whole units,
-a pair's family or else the pair itself (none below `MIN_BOOTSTRAP_CLUSTERS`
-units); two non-family pairs sharing an item are resampled independently, a
-dependence the interval does not model. Because `related_articles` lists public
+a pair's family, or for a pair outside every family all such pairs with the same
+smaller item ID (none below `MIN_BOOTSTRAP_CLUSTERS` units); two non-family pairs
+that share an item in another position are resampled independently, a dependence
+the interval does not model. Because `related_articles` lists public
 neighbours only, the calibration describes the public pool.
 
 Excluding the straddling pairs is not neutral for precision. A family never
@@ -207,6 +212,13 @@ The calibration half has the same bias, so the cutoffs are chosen on it
 weighted the same way, by its own retention rates (`split.choice`). Choosing on
 its raw precision picked a cutoff too low for production (see the 2026-11-25
 run below).
+
+**Pending re-run.** Every figure in this section describes vectors older than
+embedding format 3 (2026-12-10: chunks cut at the real UTF-8 byte limit and at
+word boundaries, #40). The run of 2026-12-09 confirmed 0.91 and 0.97 on the
+earlier vectors; no calibration has been run on format 3 yet. The two values stay
+the defaults, but do not quote the recall and precision below for current
+vectors until `iwac-analyze similarity-calibration` has been re-run on them.
 
 The current defaults, 0.91 for the prefilter and 0.97 for the near-duplicate
 cutoff, were chosen in 2026-10 on the EmbeddingGemma 2 article vectors by an
@@ -239,7 +251,7 @@ Quote the production-mix column for precision; the held-out-half column is
 shown only to make the bias visible. Over all scored pairs (both halves, in
 sample) 0.97 selects 778 pairs at 0.936 precision. The prefilter's low
 precision is by design: it only decides which pairs get the lexical check.
-Both defaults are confirmed, and 0.97 is the lowest grid cutoff meeting the
+Both defaults were confirmed, and 0.97 is the lowest grid cutoff meeting the
 precision target on the production mix (0.965 gives 0.849, 0.975 gives 0.972
 at 0.582 recall). These figures measure agreement with the lexical proxy over
 top-k neighbours, not adjudicated reprints; adjudicate pairs before citing

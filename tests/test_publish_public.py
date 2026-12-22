@@ -16,6 +16,13 @@ LONG = "x" * 5_000  # > SUSPECT_MEAN_CHARS
 SHORT = "hello"
 
 
+@pytest.fixture(autouse=True)
+def _no_index_lookup(monkeypatch):
+    """main() reads the private index for its link report; never go online."""
+    monkeypatch.setattr(pp, "load_hub_columns", lambda *a, **k: pd.DataFrame(
+        {"o:id": [], "item_is_public": []}))
+
+
 class TestMaskContentColumns:
     def _articles_df(self, flags):
         n = len(flags)
@@ -596,3 +603,48 @@ def test_numpy_embeddings_give_the_same_arrow_column_as_float_lists():
     assert as_arrays.data.schema.equals(as_lists.data.schema, check_metadata=True)
     assert as_arrays.data.equals(as_lists.data)
     assert as_arrays.data.column("embedding_OCR").equals(ds.data.column("embedding_OCR"))
+
+
+# ---------------------------------------------------------------------------
+# Links from public rows to private authorities are reported
+# ---------------------------------------------------------------------------
+
+
+def _plan(**columns):
+    frame = pd.DataFrame({"o:id": ["1", "2"], **columns})
+    return pp.SubsetPlan("articles", frame, None, [], 0, 0, [])
+
+
+def test_links_to_private_authorities_are_reported_not_masked(monkeypatch, capsys):
+    monkeypatch.setattr(pp, "load_hub_columns", lambda *a, **k: pd.DataFrame(
+        {"o:id": ["10", "11", "12"], "item_is_public": [True, False, None]}))
+    plan = _plan(subject=["A|B", "A"], subject_ids=["10|11", "10"], spatial_ids=["12", None])
+    before = plan.frame.copy()
+    found = pp.report_private_authority_links([plan], repo="r", revision="v", token="t")
+    assert found == 2  # row 1 through 11, and through 12 (unknown visibility = private)
+    assert "articles.subject_ids: 1 public row(s) name 1 private index record(s)" in " ".join(
+        capsys.readouterr().out.split())
+    pd.testing.assert_frame_equal(plan.frame, before)
+
+
+def test_an_unreadable_index_does_not_block_publication(monkeypatch, capsys):
+    def fail(*args, **kwargs):
+        raise OSError("offline")
+
+    monkeypatch.setattr(pp, "load_hub_columns", fail)
+    assert pp.report_private_authority_links([_plan()], repo="r", revision="v", token="t") == 0
+    assert "were not checked" in " ".join(capsys.readouterr().out.split())
+
+
+def test_an_unreadable_private_source_exits_cleanly(monkeypatch):
+    import sys
+
+    def fail(*args, **kwargs):
+        raise pp.HubBaselineUnavailableError("offline")
+
+    monkeypatch.setattr(sys, "argv", ["publish_public.py", "--config", "articles", "-y"])
+    monkeypatch.setattr(pp, "ensure_hf_token", lambda **k: "fake")
+    monkeypatch.setattr(pp, "get_repo_revision", fail)
+    with pytest.raises(SystemExit) as stop:
+        pp.main()
+    assert stop.value.code == 1

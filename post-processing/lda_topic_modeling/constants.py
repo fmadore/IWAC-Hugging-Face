@@ -31,7 +31,7 @@ DOMAIN_STOPWORDS = {
     "ledit", "faire", "devoir",
 
     # OCR artifacts ("wa" moved to FRAGMENT_STOPWORDS: the Arabic conjunction
-    # inside ahl_sunna_wa_jamaa; "at" is in the English list below)
+    # inside ahl_sunna_wa_jamaa)
     "lp", "bf", "adj", "octet", "sem",
 
     # Digitisation watermark. "Scanned by CamScanner" is stamped in the page
@@ -68,13 +68,20 @@ DOMAIN_STOPWORDS = {
     "ensuite", "puis", "donc", "aussi", "toujours", "encore", "bien",
     "tout", "tres", "très", "avoir", "etre", "être", "plus", "entre",
     "apres", "après", "avant", "autre", "autres", "même", "meme",
-    "selon", "ainsi", "car", "vers", "depuis", "pendant", "contre",
+    # ("contre" is in FRAGMENT_STOPWORDS: it anchors lutte_contre_terrorisme.)
+    "selon", "ainsi", "car", "vers", "depuis", "pendant",
     "sans", "chez", "comme",
+    # "aller" and "voir" stay here although they also cost aller_mecque (90 of
+    # 1,296 public periodical issues) and voir_lune (19 of 7,494 press
+    # articles): what else they form is filler (aller_chercher 138 issues,
+    # aller_loin 130, bouton_voir_détail_panier 68), and "mecque" and "lune"
+    # survive alone.
     "aller", "falloir", "vouloir", "voir", "celer",
     # "el" / "al" live in FRAGMENT_STOPWORDS below — see the note there, as
     # does "savoir" (the noun: savoir_islamique, transmission_savoir).
 
-    # ENGLISH stopwords (critical for filtering non-French documents)
+    # ENGLISH stopwords (critical for filtering non-French documents). "an" and
+    # "at" are exempted for French (LANGUAGE_PRE_PHRASE_EXEMPTIONS).
     "the", "of", "to", "and", "in", "for", "is", "on", "that", "by",
     "this", "with", "are", "from", "or", "an", "be", "as", "at", "was",
 
@@ -192,6 +199,9 @@ DOMAIN_STOPWORDS = {
 FRAGMENT_STOPWORDS = {
     "al",    # Arabic definite article: al-Azhar, Aïd al-Fitr, al-Qaïda
     "el",    # same, Maghrebi spelling — keeps the title "El Hadj" intact
+    "at",    # assimilated article: at_tirmidhi (146 of 1,296 public periodical
+             # issues), at_tabarani (29), at_tawbah (19). French only; English
+             # "at" stays pre-phrase, see LANGUAGE_PRE_PHRASE_EXEMPTIONS
     "wa",    # Arabic conjunction: ahl_sunna_wa_jamaa
     "page",  # "suite page 4" apparatus; keeps page_facebook
     "lo",    # OCR fragment in Islam Info 2005-2013 (#62); keeps lo_angeles
@@ -216,6 +226,10 @@ FRAGMENT_STOPWORDS = {
     "pouvoir",        # pouvoir_public, pouvoir_coutumier
     "savoir",         # savoir_islamique, transmission_savoir
     "travail",        # travail_forcé (colonial forced labour)
+    # Issue counts: public French periodicals (1,296) and press (7,494), 2026-12.
+    "contre",         # lutte_contre (408 issues, 302 articles),
+                      # lutte_contre_terrorisme (41, 74), protection_contre
+    "porter",         # porter_voile (106 issues), porter_hijab (25), porter_foulard (22)
 
     # Calendar and time: the lunar calendar is part of the subject
     "mois",           # mois_ramadan, mois_sacré
@@ -469,7 +483,7 @@ LDA_GENERIC_STOPWORDS = {
     # Verbs with no topical signal
     "venir", "permettre", "prendre", "trouver", "arriver",
     "devenir", "passer", "commencer", "donner", "travailler",
-    "penser", "mettre", "dire", "rester", "porter",
+    "penser", "mettre", "dire", "rester",  # "porter": FRAGMENT_STOPWORDS
     "partir", "tenir", "suivre", "croire", "sembler",
     # Reporting verbs (newspaper boilerplate)
     "indiquer", "déclarer", "declarer", "ajouter",
@@ -504,7 +518,9 @@ LANGUAGE_PRE_PHRASE_EXEMPTIONS: dict[str, frozenset[str]] = {
     "Anglais": frozenset({"die"}),
     # English article, French "year": exempt here and filtered post-phrase
     # via FRAGMENT_STOPWORDS, so nouveau_an survives and bare "an" does not.
-    "Français": frozenset({"an"}),
+    # "at" likewise: an English preposition, but in French texts the Arabic
+    # article assimilated before t (at_tirmidhi).
+    "Français": frozenset({"an", "at"}),
 }
 
 # Words stripped before phrase detection for one model language only. English
@@ -522,6 +538,7 @@ LANGUAGE_PRE_PHRASE_ADDITIONS: dict[str, frozenset[str]] = {
         "il", "elle", "ils", "elles", "se", "ne", "pas", "qui", "que", "qu", "dont", "ce",
         "cette", "ces", "leur", "leurs", "nous", "vous", "entre", "comme", "mais", "aussi",
         "d'un", "d'une", "l'un", "l'une", "c'est", "n'est", "qu'il", "qu'elle",
+        "contre",  # a fragment for French models only
     }),
 }
 
@@ -615,18 +632,16 @@ DEFAULT_SWEEP_ITERATIONS = 200
 # (lda_topic_topk): "id:prob|id:prob|..." sorted by descending probability.
 DEFAULT_TOPIC_TOPK = 3
 
+# Words per topic label.
+DEFAULT_TOPIC_LABEL_WORDS = 6
+
 # LDAvis-style relevance weighting for topic LABELS (Sievert & Shirley 2014):
 #   relevance(w, k) = λ·log p(w|k) + (1−λ)·log(p(w|k) / p(w))
 # λ=1.0 reproduces pure top-probability ranking; λ=0.6 (the LDAvis-recommended
 # value) down-weights corpus-common words so labels are more distinctive.
 # Pass lambda_relevance=None to get_topic_label for the old pure-probability
 # behavior (--no-relevance-labels on the CLI).
-#
-# Checked against λ=0.8 on press bundle lda-sha256:1e8303ac... (2026-12-10,
-# issue #63): 0.8 moves the Conseil des ministres appointment vocabulary
-# (adopter_décret, mle_*) out of topics 13, 19 and 20, but drops domain terms
-# from labels — cosim (14), zakat and rupture_jeûne (12), cohésion_social
-# (27), groupe_terroriste (26). Domain vocabulary must survive, so 0.6 stays.
+# λ=0.8 drops domain terms from labels (docs/lda-model-bundles.md, "Label relevance").
 DEFAULT_LAMBDA_RELEVANCE = 0.6
 
 # Multi-seed k-sweep stability (--stability-seeds): 1 = single seed.
@@ -674,79 +689,21 @@ CONFIG_PRESETS: dict[str, dict] = {
         "num_topics": 30,
     },
     "publications": {
-        # Full periodical issues are long: chunked training/prediction.
-        #
-        # k pinned at 20 after the first fit (2026-08-11), for the same
-        # reason articles and references pin theirs: k is baked into the
-        # meaning of the lda_topic_id column, and re-deriving it on every
-        # fit silently renumbers every topic in the published dataset.
-        # This preset carried optimize_topics=True until that first fit
-        # had a value to pin.
-        #
-        # Unlike references, the metrics here DO discriminate. The sweep
-        # over k=15..40 (5,722 chunks from 1,451 of 1,501 issues, seed 42):
-        #
-        #     k   C_v      NPMI     U_Mass
-        #     15  0.5549   0.0512   -1.4291
-        #     20  0.5596   0.0513   -1.5886   <- selected
-        #     25  0.5344   0.0208   -2.0130
-        #     30  0.5416   0.0175   -2.4424
-        #     35  0.5488   0.0202   -2.6847
-        #     40  0.5554   0.0291   -2.3616
-        #
-        # C_v alone looks flat and even recovers at k=40 — read on its own
-        # it would suggest the ranking is noise. NPMI contradicts that
-        # outright: it holds at ~0.051 for k<=20 and HALVES to ~0.02 from
-        # k=25 on, and U_Mass degrades monotonically over the same range.
-        # Three metrics agreeing on "<=20, not >=25" is signal; C_v's
-        # recovery at 40 is the outlier. 15 vs 20 is genuinely a coin flip
-        # (NPMI 0.0512 vs 0.0513), so 20 wins on granularity: ~73 labelled
-        # issues per topic against ~97 at k=15.
-        #
-        # Re-check with --optimize-topics --sweep-only --stability-seeds 3
-        # if the corpus grows substantially (report only: no bundle, no
-        # push), and judge by topic stability rather than C_v — but expect
-        # to have to justify renumbering everything downstream before
-        # changing this number.
+        # Full periodical issues are long: chunked training/prediction. k is
+        # pinned at 20 (C_v, NPMI and U_Mass agree on "at most 20, not 25").
+        # Measurements behind every value: docs/lda-model-bundles.md,
+        # "Calibration record".
         "model_path": "lda_model_publications",
         "chunk_words": 1000,
         "language": "Français",
         "num_topics": 20,
         "topic_range": (15, 40, 5),
-        # Issue #62. Mastheads, impressums, rubric headers and fixed
-        # epigraphs recur verbatim in most issues of a title and made topics
-        # of their own (topic 15 of bundle lda-sha256:bd68e625... was the
-        # Islam Hebdo masthead). Token 6-grams of lemma_nostop present in at
-        # least 30% of the issues of one title (titles with 10+ issues) are
-        # detected on the training texts, frozen into the bundle and removed
-        # subset-wide before tokenization. Reviewed 2026-12-10 at 50% (347
-        # n-grams) and 30%: every candidate was a masthead, staff or
-        # subscription box, address/price/legal-deposit line, recurring
-        # advertisement, rubric header, fixed epigraph or citation; none was
-        # issue content. 50% left the Islam Info rubric header in a topic.
+        # Issue #62: recurring mastheads, impressums, rubric headers and fixed
+        # epigraphs formed topics. 50% left a rubric header in a topic.
         "boilerplate": {"n": 6, "min_share": 0.3, "min_issues": 10, "title_column": "newspaper"},
-        # Issue #62. Damaged OCR (Islam Info 2006-2013 above all) and tabular
-        # name lists formed artefact topics. A 500-token passage of
-        # lemma_nostop whose share of tokens absent from the press vocabulary
-        # (lemma types of 5+ French articles) exceeds 0.20 is dropped before
-        # training and prediction. Measured 2026-12-10 (private revision
-        # 9ca97b26): press passages have a 99th percentile of 0.108 (0.19%
-        # exceed 0.20, in-sample). 0.30 was tried first and left a damaged-OCR
-        # topic ("dos - fa - cl - dune - fai - pnere", 68 Islam Info issues,
-        # median passage share 0.252, 70% of passages above 0.20) while every
-        # thematic topic sat at a median of 0.04-0.09. At 0.20 the gate drops
-        # 8.6% of French periodical passages after boilerplate removal.
-        # Re-calibrated 2026-12-14 (issue #74, private revision 119b2955)
-        # after the 84 damaged issues were re-OCR'd: their passages fell from
-        # a median of 0.260 (71% above 0.20) to 0.056 (6.4%), and the gate
-        # now drops 2.1% of periodical passages at 0.20, 0.5% at 0.30.
-        # Neither threshold leaves an OCR-noise topic, but at 0.30 the
-        # passages that remain high are Hajj pilgrim name lists (Islam Info
-        # hors-série 25285, 25290, 25288; #107 23717; mostly 0.20-0.35) and
-        # they formed a name-list topic ("kone - coulibaly - ouattara -
-        # traore - pelerin - toure"). 0.20 stays: it now acts as the
-        # name-list filter for issues outside TOPIC_MODEL_EXCLUSIONS.
-        # French only: the score is keyed to French press vocabulary.
+        # Issues #62 and #74: drops damaged OCR and pilgrim name lists. 0.30
+        # left artefact topics twice. French only: the score is keyed to French
+        # press vocabulary, so a model of another language runs without it.
         "passage_gate": {"passage_words": 500, "max_oov_share": 0.20,
                          "vocabulary_subset": "articles", "vocabulary_language": "Français",
                          "vocabulary_min_docs": 5},
@@ -754,40 +711,21 @@ CONFIG_PRESETS: dict[str, dict] = {
     "references": {
         # Scholarly texts, one model per language.
         #
-        # k is pinned rather than swept because on corpora this small C_v
-        # cannot choose it. A 3-seed sweep put every k from 12 to 32 inside
-        # 0.014 mean C_v while a single k varied by up to 0.035 across seeds
-        # — the ranking is noise, and four successive re-fits duly picked
-        # 24, 16, 24 and 32. What does vary systematically is topic
-        # stability (mean best-match Jaccard between seeds), which falls as
-        # k rises: 0.395 at k=8 against 0.274 at k=16 in the English model.
-        # These values trade that stability off against granularity, giving
-        # both models ~16 labelled documents per topic (280/16 and 123/8).
-        # Re-check with --optimize-topics --sweep-only --stability-seeds 3
-        # if the corpus grows substantially (report only: no bundle, no
-        # push); judge by stability, not by C_v.
+        # k is pinned, not swept: on corpora this small the C_v ranking is
+        # noise. Judge k by seed stability and documents per topic
+        # (docs/lda-model-bundles.md, "Calibration record").
         "model_path": "lda_model_references",
         "chunk_words": 1000,
-        # Ten long books and theses supplied 30% of the French training
-        # chunks; uncapped, each claimed a topic and 46% of documents fell
-        # into one generic topic. At 16 chunks per document (2026-11, seeds
-        # 42-44): largest topic 17%, no topic owned by a single book, shared
-        # C_v 0.478 -> 0.520, stability 0.359 -> 0.320 (the uncapped figure
-        # is inflated by book topics, which every seed recovers).
+        # Uncapped, ten long books each claimed a topic of their own.
         "max_chunks_per_doc": 16,
         # Issue #63. A row whose text disagrees with its catalogued language
         # (function-word counts on lemma_text) is neither trained on nor
         # assigned a topic: one French text catalogued English put "d'un" in
         # an English label. Reported, not routed.
         "language_guard": True,
-        # Issue #63. Editions of one work (an article and its chapter
-        # version; an edited volume beside its chapters) would each count as
-        # an independent document, and with ~140 English documents one
-        # duplicated text can make a topic. A document is left out of
-        # training when documents already kept cover half its distinct
-        # 5-grams verbatim (prediction still assigns it). Measured
-        # 2026-12-10: linked pairs sit at 0.54-1.00 containment, distinct
-        # works by one author at 0.47 and below.
+        # Issue #63. A document is left out of training when documents already
+        # kept cover half its distinct 5-grams verbatim (prediction still
+        # assigns it): linked editions sit at 0.54-1.00, distinct works at 0.47.
         "edition_dedup": {"n": 5, "min_containment": 0.5},
         "language": "Français",
         "num_topics": 16,
@@ -804,6 +742,34 @@ CONFIG_PRESETS: dict[str, dict] = {
         },
     },
 }
+
+
+# Fewest reference documents and lemma types the passage gate accepts. The
+# public press alone gives 7,494 documents and 14,845 types; far below that,
+# ``lemma_nostop`` is being recomputed and the gate would drop good passages.
+MIN_GATE_REFERENCE_DOCUMENTS = 5000
+MIN_GATE_REFERENCE_TYPES = 10000
+
+
+def has_preset(config_name: str, language: str | None = None) -> bool:
+    """Whether a reviewed preset exists for this subset and model language."""
+    preset = CONFIG_PRESETS.get(config_name)
+    return preset is not None and (
+        language in (None, preset["language"]) or language in preset.get("language_overrides", {}))
+
+
+def preset_model_path(config_name: str, language: str | None = None) -> str:
+    """The preset's model root; an error for a subset or language without one.
+
+    There is no shared fallback root: one would let a fit on another subset
+    move the press model's ``current.json``.
+    """
+    if not has_preset(config_name, language):
+        raise SystemExit(
+            f"No LDA preset for config={config_name!r}, language={language!r}; "
+            "pass --model-path to name that model's own directory."
+        )
+    return resolve_preset(config_name, language)[1]["model_path"]
 
 
 def resolve_preset(config_name: str, language: str | None = None) -> tuple[str, dict]:

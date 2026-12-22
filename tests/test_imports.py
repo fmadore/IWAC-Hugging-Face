@@ -35,6 +35,8 @@ SCRIPTS = [
     # modeling.py uses relative imports; tests/test_analyses.py imports it as
     # a package member instead of by file path.
     "post-processing/lda_topic_modeling/constants.py",
+    "analyses/_keyness.py",
+    "analyses/_bursts.py",
     "analyses/topic_prevalence.py",
     "analyses/keyness_bursts.py",
     "analyses/topic_sentiment.py",

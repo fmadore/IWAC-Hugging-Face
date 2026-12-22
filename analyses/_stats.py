@@ -1,7 +1,7 @@
 """Shared statistical helpers for the IWAC analyses.
 
 Pure NumPy/SciPy functions used by ``topic_prevalence.py`` (trend testing,
-bootstrap) and ``keyness_bursts.py`` (multiple-comparison correction). Kept
+bootstrap) and ``_keyness.py`` (multiple-comparison correction). Kept
 dependency-light and side-effect-free so they are unit-testable in isolation.
 """
 

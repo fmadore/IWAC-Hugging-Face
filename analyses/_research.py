@@ -30,7 +30,7 @@ except ModuleNotFoundError as exc:
         raise
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "post-processing"))
     from _common import load_subset_dataframe, write_run_manifest  # noqa: E402
-from iwac_common.paths import workspace_root  # noqa: E402
+from iwac_common.paths import sha256_file, workspace_root  # noqa: E402
 
 REPO_ROOT = workspace_root()
 from iwac_common.field_mappers import parse_pub_date  # noqa: E402
@@ -58,6 +58,48 @@ def string(value, default="") -> str:
 
 def series(df: pd.DataFrame, column: str) -> pd.Series:
     return df[column] if column in df else pd.Series(None, index=df.index, dtype=object)
+
+
+def normalize_authority_id(value) -> str:
+    """CSV numeric coercion must not turn the authority key 12 into '12.0'."""
+    if value is None or pd.isna(value):
+        return ""
+    text = str(value).strip()
+    try:
+        number = float(text)
+        if math.isfinite(number) and number.is_integer():
+            return str(int(number))
+    except ValueError:
+        pass
+    return text
+
+
+def outlet_keys(df: pd.DataFrame, *, scope_titles: bool = True) -> pd.Series:
+    """Outlet identity per row, one key per newspaper; NA when a row names none.
+
+    The key is the ``newspaper_ids`` value. A row without one takes the ID that
+    the same title carries elsewhere in the same country, if that is a single
+    ID, so a partly linked newspaper is not counted as two outlets. Otherwise
+    the key is the title, prefixed by the country unless ``scope_titles`` is
+    false (for callers that already group by country).
+    """
+    ids = series(df, "newspaper_ids").map(normalize_authority_id)
+    titles = series(df, "newspaper").map(string)
+    countries = series(df, "country").map(string)
+    known: dict[tuple[str, str], set[str]] = {}
+    for country, title, outlet in zip(countries, titles, ids):
+        if title and outlet:
+            known.setdefault((country, title), set()).add(outlet)
+
+    def key(country, title, outlet):
+        if outlet or not title:
+            return outlet or None
+        candidates = known.get((country, title), ())
+        if len(candidates) == 1:
+            return next(iter(candidates))
+        return f"{country}|{title}" if scope_titles else title
+
+    return pd.Series([key(*row) for row in zip(countries, titles, ids)], index=df.index, dtype=object)
 
 
 def point_years(values) -> tuple[pd.Series, pd.Series]:
@@ -98,14 +140,6 @@ def in_window(years: pd.Series, year_min=None, year_max=None) -> pd.Series:
     if year_max is not None:
         keep &= years.le(year_max).fillna(False)
     return keep.fillna(False).astype(bool)
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def source_link(row) -> str:
@@ -205,7 +239,7 @@ def load_input(args, *, columns=None, loader=None) -> pd.DataFrame:
             raise ValueError("--input must be a .csv or .parquet file")
         df = loader(args.repo, args.config, source="local", csv_path=args.input, columns=columns)
         df.attrs["iwac_source_revision"] = args.revision
-        df.attrs["input_sha256"] = sha256(args.input)
+        df.attrs["input_sha256"] = sha256_file(args.input)
         df.attrs["revision_status"] = "user_declared" if args.revision else "unknown"
     else:
         df = loader(args.repo, args.config, source=source, token=_read_token(source),
@@ -234,7 +268,7 @@ def load_companion(args, df, config: str, *, columns=None, loader=None,
         if path.suffix.lower() not in (".csv", ".parquet"):
             raise ValueError(f"{config} input must be a .csv or .parquet file")
         frame = loader(args.repo, config, source="local", csv_path=path, columns=columns)
-        frame.attrs["input_sha256"] = sha256(path)
+        frame.attrs["input_sha256"] = sha256_file(path)
         return frame
     if args.input:
         raise ValueError(f"--input requires an explicit offline {config} file (--{config}-input)")
@@ -292,7 +326,7 @@ def apply_ids_filter(df: pd.DataFrame, args) -> pd.DataFrame:
     keep = present_ids.isin(ids)
     out = df.loc[keep].copy()
     out.attrs = dict(df.attrs)
-    out.attrs["ids_filter"] = {"file": str(path), "sha256": sha256(Path(path)),
+    out.attrs["ids_filter"] = {"file": str(path), "sha256": sha256_file(Path(path)),
                                "where": getattr(args, "ids_where", None), "ids_in_file": len(ids),
                                "rows_loaded": int(len(df)), "rows_kept": int(keep.sum()),
                                "rows_dropped": int((~keep).sum())}
@@ -351,7 +385,7 @@ def save_reports(args, df, script: str, tables: dict[str, pd.DataFrame], summary
     for key in ("difficult_ids", "evaluated_pairs", "index_input"):
         extra = getattr(args, key, None)
         if extra:
-            record[key] = {"file": str(extra), "sha256": sha256(Path(extra))}
+            record[key] = {"file": str(extra), "sha256": sha256_file(Path(extra))}
     record.update(inputs or {})
     writer(args.output_dir, script=script, repo_id=args.repo, revision=revision, args=args,
            outputs=outputs, inputs=record)

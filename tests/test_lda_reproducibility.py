@@ -9,16 +9,17 @@ import pandas as pd
 import pytest
 from datasets import Dataset
 
-from iwac_pipeline.processing.lda_topic_modeling import lda_topic_modeling as cli
+from iwac_common.paths import sha256_file
+from iwac_pipeline.processing.lda_topic_modeling import gates, lda_topic_modeling as cli
 from iwac_pipeline.processing.lda_topic_modeling.artifacts import (
-    digest_file, frozen_preprocessing, load_preprocessing, prediction_tokenizer_kwargs,
+    frozen_preprocessing, load_preprocessing, prediction_tokenizer_kwargs,
     publish_bundle, resolve_bundle, split_document_indices,
     effective_model_identity,
 )
 from iwac_pipeline.processing.lda_topic_modeling.modeling import (
-    load_lda_model, tokenize_for_prediction,
-    predict_document, find_optimal_topics,
+    load_lda_model, tokenize_for_prediction, find_optimal_topics,
 )
+from iwac_pipeline.processing.lda_topic_modeling.frozen import FrozenModel
 from iwac_pipeline.analyses import topic_prevalence as prevalence
 
 
@@ -36,8 +37,9 @@ def test_holdout_keeps_groups_and_exact_duplicates_together():
 def test_evaluation_preprocessing_never_fits_heldout_tokens():
     texts = [f"shared imam mosque unique{suffix} shared imam mosque" for suffix in "abcdef"]
     config = frozen_preprocessing(set(), "Français", 3)
-    corpus, dictionary, tokenized, held, train_idx, held_idx = cli.prepare_evaluation(
-        texts, list(range(6)), config, no_below=1, no_above=1.0, holdout=0.3,
+    train_idx, held_idx = split = split_document_indices(texts, list(range(6)), 0.3)
+    corpus, dictionary, tokenized, held = cli.prepare_evaluation(
+        texts, list(range(6)), config, no_below=1, no_above=1.0, split=split,
     )
     assert corpus and held
     assert set(train_idx).isdisjoint(held_idx)
@@ -99,7 +101,10 @@ def fitted_model(tmp_path, monkeypatch):
     ds._iwac_source_revision = "test-source-revision"
     state = {"dataset": ds}
     monkeypatch.setattr(cli, "ensure_hf_token", lambda **kwargs: "test-token")
-    # The periodical passage gate reads the press vocabulary from the articles subset.
+    # The periodical passage gate reads the press vocabulary from the articles
+    # subset; six toy documents are below its production floors.
+    monkeypatch.setattr(cli, "MIN_GATE_REFERENCE_DOCUMENTS", 1)
+    monkeypatch.setattr(cli, "MIN_GATE_REFERENCE_TYPES", 0)
     monkeypatch.setattr(cli, "load_hub_columns", lambda *a, **k: pd.DataFrame(
         {"language": ["Français"] * len(docs), "lemma_nostop": docs}))
     monkeypatch.setattr(cli, "load_hub_dataset", lambda *args, **kwargs: state["dataset"])
@@ -130,7 +135,7 @@ def test_fit_predict_orchestration_freezes_identity_and_preprocessing(fitted_mod
     assert "worship" in settings["stopwords"]
     assert params["extra"]["source_revision"] == "test-source-revision"
     assert set(state["dataset"]["lda_model_name"]) == {model_id}
-    original = {p.name: digest_file(p) for p in directory.iterdir() if p.is_file()}
+    original = {p.name: sha256_file(p) for p in directory.iterdir() if p.is_file()}
     first_topics = state["dataset"]["lda_topic_id"]
     # Prediction needs no extra stopword file and cannot change the frozen bundle.
     monkeypatch.setattr(sys, "argv", [
@@ -139,7 +144,7 @@ def test_fit_predict_orchestration_freezes_identity_and_preprocessing(fitted_mod
     ])
     assert cli.main() == 0
     assert state["dataset"]["lda_topic_id"] == first_topics
-    assert original == {p.name: digest_file(p) for p in directory.iterdir() if p.is_file()}
+    assert original == {p.name: sha256_file(p) for p in directory.iterdir() if p.is_file()}
     assert len(list((model_root / "predictions").glob("*/doc_topics.parquet"))) == 2
     model, dictionary, phraser = load_lda_model(model_root)
     assert model.num_topics == 2
@@ -347,15 +352,14 @@ def test_nonfinite_coherence_cannot_choose_a_winner(monkeypatch):
 
 def test_inference_is_independent_of_row_order_and_prior_rng_calls(fitted_model):
     root, _ = fitted_model
-    model, dictionary, _ = load_lda_model(root)
+    model = FrozenModel.load(root)
     tokens = ["imam", "mosque", "prayer"]
-    original_rng = model.random_state
-    first = predict_document(model, dictionary, tokens, return_distribution=True)[4]
-    predict_document(model, dictionary, ["school", "teacher"], return_distribution=True)
-    model.get_document_topics(dictionary.doc2bow(["school", "student"]))
-    second = predict_document(model, dictionary, tokens, return_distribution=True)[4]
-    assert first == second
-    assert model.random_state is original_rng
+    original_rng = model.lda_model.random_state
+    first = model.infer(tokens)
+    model.infer(["school", "teacher"])
+    model.lda_model.get_document_topics(model.dictionary.doc2bow(["school", "student"]))
+    assert np.array_equal(first, model.infer(tokens))
+    assert model.lda_model.random_state is original_rng
 
 
 def test_prevalence_dates_do_not_guess_ambiguous_years():
@@ -379,19 +383,20 @@ def test_prevalence_default_model_follows_subset_preset(tmp_path, monkeypatch):
 
 
 def test_prevalence_training_check_fails_closed():
-    bundle = {"id": "lda-sha256:x", "trained_config": "articles", "trained_language": "Français"}
-    assert prevalence.check_training_match(bundle, "articles", "Français",
-                                           allow_cross_corpus=False)["mismatched_fields"] == []
+    def check(trained_config, trained_language, config, language, allow=False):
+        return prevalence.check_training_match(
+            "lda-sha256:x", {"config_name": trained_config, "language": trained_language}, config, language,
+            allow_cross_corpus=allow)
+
+    assert check("articles", "Français", "articles", "Français")["mismatched_fields"] == []
     with pytest.raises(SystemExit, match="allow-cross-corpus-model"):
-        prevalence.check_training_match(bundle, "publications", "Français", allow_cross_corpus=False)
+        check("articles", "Français", "publications", "Français")
     with pytest.raises(SystemExit, match="language"):
-        prevalence.check_training_match({**bundle, "trained_config": "references"}, "references", "Anglais",
-                                        allow_cross_corpus=False)
+        check("references", "Français", "references", "Anglais")
     # A bundle that records no training subset is not trusted.
     with pytest.raises(SystemExit):
-        prevalence.check_training_match({**bundle, "trained_config": None}, "articles", "Français",
-                                        allow_cross_corpus=False)
-    allowed = prevalence.check_training_match(bundle, "publications", "Français", allow_cross_corpus=True)
+        check(None, "Français", "articles", "Français")
+    allowed = check("articles", "Français", "publications", "Français", allow=True)
     assert allowed["mismatched_fields"] == ["config_name"] and allowed["cross_corpus_allowed"]
 
 
@@ -456,7 +461,7 @@ def test_exclusion_registry_lists_the_islam_info_issues():
 
 
 def _exclude(monkeypatch, ids):
-    monkeypatch.setattr(cli, "topic_model_exclusions",
+    monkeypatch.setattr(gates, "topic_model_exclusions",
                         lambda config: {oid: "test reason" for oid in ids} if config == "articles" else {})
 
 
@@ -498,7 +503,7 @@ def test_existing_bundle_predicts_with_registry_rows_nulled(fitted_model, monkey
     directory, model_id = resolve_bundle(model_root)
     _, params = load_preprocessing(directory)
     assert "0" in params["extra"]["training_document_ids"]  # trained before the exclusion
-    original = {p.name: digest_file(p) for p in directory.iterdir() if p.is_file()}
+    original = {p.name: sha256_file(p) for p in directory.iterdir() if p.is_file()}
     before = list(state["dataset"]["lda_topic_id"])
     _exclude(monkeypatch, ["0", "absent-id"])
     monkeypatch.setattr(sys, "argv", [
@@ -509,17 +514,13 @@ def test_existing_bundle_predicts_with_registry_rows_nulled(fitted_model, monkey
     result = state["dataset"]
     assert result["lda_topic_id"][0] is None and result["lda_model_name"][0] == model_id
     assert list(result["lda_topic_id"][1:]) == before[1:]
-    assert original == {p.name: digest_file(p) for p in directory.iterdir() if p.is_file()}
+    assert original == {p.name: sha256_file(p) for p in directory.iterdir() if p.is_file()}
 
 
 def test_predict_batch_exclusions_require_ids(fitted_model):
-    from iwac_pipeline.processing.lda_topic_modeling.modeling import predict_batch
-
-    root, _ = fitted_model
-    model, dictionary, phraser = load_lda_model(root)
+    model = FrozenModel.load(fitted_model[0])
     with pytest.raises(ValueError, match="o:id"):
-        predict_batch(model, dictionary, {"lemma_nostop": ["imam mosque"], "language": ["Français"]},
-                      "lemma_nostop", "t", "p", "l", excluded_ids={"1"})
+        model.predict_batch({"lemma_nostop": ["imam mosque"], "language": ["Français"]}, excluded_ids={"1"})
 
 
 def test_prevalence_leaves_registry_rows_out():

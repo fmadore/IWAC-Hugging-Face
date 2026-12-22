@@ -87,7 +87,13 @@ class TestDryRun:
 
     def test_empty_omeka_leaves_hub_untouched(self, stub_omeka, monkeypatch):
         stub_omeka({36: []})
-        assert _run(_spec(), ["--dry-run", "--no-cache"]) == 0  # warns, no push, exit 0
+        assert _run(_spec(), ["--dry-run", "--no-cache"]) == 1  # no push, and not a success
+
+    def test_an_empty_class_among_several_is_reported(self, stub_omeka, stub_hub, capsys):
+        stub_omeka({35: [{"o:id": 1, "title": "a"}]})
+        stub_hub(pd.DataFrame({"o:id": ["1"], "title": ["a"]}))
+        assert _run(_spec(config_name="references"), ["--dry-run", "--no-cache"]) == 0
+        assert "Resource class 43 returned no items" in " ".join(capsys.readouterr().out.split())
 
     def test_truncated_fetch_aborts_nonzero(self, stub_omeka, stub_hub, monkeypatch):
         # fetch reports 1 item but verify_total will see a mismatch → we simulate
@@ -284,7 +290,7 @@ def test_cache_respects_workspace_and_explicit_absolute_path(monkeypatch, tmp_pa
         return []
 
     monkeypatch.setattr(ur.OmekaApiClient, "fetch_items", empty_fetch)
-    assert _run(_spec(cache_dir=str(cache)), ["--dry-run", "--no-cache"]) == 0
+    assert _run(_spec(cache_dir=str(cache)), ["--dry-run", "--no-cache"]) == 1
     assert seen == [str(cache if absolute else workspace / cache)]
 
 

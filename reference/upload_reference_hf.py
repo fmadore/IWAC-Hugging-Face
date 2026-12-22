@@ -41,6 +41,7 @@ from iwac_common.field_mappers import (
     countries_from_item_sets,
     extract_added_date,
     get_external_ids,
+    get_iwac_identifier,
     get_resource_ids,
     get_uri_value,
     get_value,
@@ -84,7 +85,7 @@ RESOURCE_CLASS_MAPPING = {
 # link) but is sometimes a plain article/repository URL (ethnographiques.org,
 # hdl.handle.net, …). We normalise real DOIs to their bare form
 # (``10.xxxx/yyyy``) and route anything that is not a DOI to the URL column.
-_DOI_PREFIX_RE = re.compile(r"^https?://(?:dx\.)?doi\.org/", re.IGNORECASE)
+_DOI_PREFIX_RE = re.compile(r"^(?:https?://(?:dx\.|www\.)?doi\.org/|doi:\s*)", re.IGNORECASE)
 _DOI_CORE_RE = re.compile(r"^10\.\d{4,9}/\S+$")
 
 
@@ -124,27 +125,6 @@ def split_doi_and_urls(item: Dict[str, Any]) -> tuple[str, List[str]]:
         else:
             urls.append(raw)
     return "|".join(dois), urls
-
-
-def _get_iwac_identifier(item: Dict[str, Any], field: str) -> str:
-    """Extract identifier values that start with 'iwac-reference'"""
-    if field not in item or item[field] is None:
-        return ""
-    val = item[field]
-    if isinstance(val, list):
-        for v in val:
-            identifier = str(v.get("display_title") or v.get("@value") or v.get("@id") or "")
-            if identifier.startswith("iwac-reference"):
-                return identifier
-    elif isinstance(val, dict):
-        identifier = str(val.get("display_title") or val.get("@value") or "")
-        if identifier.startswith("iwac-reference"):
-            return identifier
-    else:
-        identifier = str(val)
-        if identifier.startswith("iwac-reference"):
-            return identifier
-    return ""
 
 
 def _get_resource_class(item: Dict[str, Any]) -> str:
@@ -193,7 +173,7 @@ async def map_reference(item: Dict[str, Any], api: OmekaApiClient) -> Dict[str, 
         "o:id": item["o:id"],
         **visibility_metadata(item, "references"),
         "iwac_url": item_page_url_for(item),
-        "identifier": _get_iwac_identifier(item, "dcterms:identifier"),
+        "identifier": get_iwac_identifier(item),
         # Bare Wikidata / OpenAlex ids from the URIs beside the iwac literal.
         **get_external_ids(item, EXTERNAL_ID_COLUMNS["references"]),
         "added_date": extract_added_date(item),

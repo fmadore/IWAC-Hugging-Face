@@ -38,6 +38,53 @@ def test_ordinal_alpha_ignores_spacing_but_not_order():
         sa.krippendorff_alpha(units, "ratio")
 
 
+def ratings(table):
+    """Two aligned rating vectors (1..k) from a contingency table."""
+    import numpy as np
+
+    pairs = [(i, j) for i, row in enumerate(table, 1) for j, n in enumerate(row, 1) for _ in range(n)]
+    return tuple(np.array(values, dtype=float) for values in zip(*pairs))
+
+
+# Two radiologists reading 85 xeromammograms in four ordered categories
+# (Boyd et al. 1982; Altman 1991; the example of Stata's ``kap`` manual entry).
+XEROMAMMOGRAMS = [[21, 12, 0, 0], [4, 17, 1, 0], [3, 9, 15, 2], [0, 0, 0, 1]]
+
+
+@pytest.mark.parametrize("table, published", [
+    ([[20, 5], [10, 15]], 0.40),  # the usual 2x2 textbook example
+    ([[75, 1, 4], [5, 4, 1], [0, 0, 10]], 0.68),  # Fleiss, Levin & Paik (2003), chapter 18
+    (XEROMAMMOGRAMS, 0.4728),
+])
+def test_unweighted_kappa_matches_published_values(table, published):
+    digits = len(str(published).split(".")[1])
+    assert round(sa.cohen_kappa(*ratings(table)), digits) == published
+
+
+def test_quadratic_kappa_equals_the_concordance_coefficient():
+    """With quadratic weights kappa is Lin's concordance correlation of the two
+    rating vectors (Fleiss & Cohen 1973), computed here without any weights."""
+    a, b = ratings(XEROMAMMOGRAMS)
+    covariance = ((a - a.mean()) * (b - b.mean())).mean()
+    expected = 2 * covariance / (a.var() + b.var() + (a.mean() - b.mean()) ** 2)
+    assert sa.cohen_kappa(a, b, weighted=True) == pytest.approx(expected)
+    # Categories no rater used change nothing, and missing ratings are left out.
+    assert sa.cohen_kappa(a, b, weighted=True, scale=[1, 2, 3, 4, 5]) == pytest.approx(expected)
+    import numpy as np
+
+    padded = np.append(a, [np.nan, 4.0]), np.append(b, [1.0, np.nan])
+    assert sa.cohen_kappa(*padded, weighted=True) == pytest.approx(expected)
+
+
+def test_kappa_is_undefined_without_expected_disagreement():
+    import numpy as np
+
+    same = np.array([3.0, 3.0, 3.0])
+    assert sa.cohen_kappa(same, same) is None
+    assert sa.cohen_kappa(same, same, scale=[1, 2, 3, 4, 5], weighted=True) is None
+    assert sa.cohen_kappa(same, np.full(3, np.nan)) is None
+
+
 def test_label_consensus_separates_insufficient_votes_from_ties():
     votes = pd.Series([["Positif"], [], ["Positif", "Négatif"], ["Neutre", "Neutre", "Positif"]])
     consensus, disputed, assessable = sa.label_consensus(votes)
@@ -182,3 +229,33 @@ def test_config_and_source_choices(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         sa.main()
     assert exc.value.code == 2
+
+
+def test_a_second_push_of_the_same_consensus_makes_no_commit(monkeypatch, tmp_path):
+    import io
+    import sys
+
+    from rich.console import Console
+
+    common = sys.modules[sa.push_computed_columns.__module__]
+    rows = [[("Neutre", "Central", "Mixte")] * 6, [("Positif", "Central", None)],
+            [("Neutre", "Central", "Mixte")] * 3 + [("Négatif", "Marginal", "Très objectif")] * 3]
+    state, pushed = {"ds": Dataset.from_dict({"o:id": ["2", "0", "1"]})}, []
+    monkeypatch.setattr(sa, "console", Console(file=io.StringIO()))
+    monkeypatch.setattr(sa, "ensure_hf_token", lambda **k: "offline-placeholder")
+    monkeypatch.setattr(common, "load_hub_dataset", lambda *a, **k: state["ds"])
+    monkeypatch.setattr(common, "push_dataset", lambda ds, **k: pushed.append((ds, k)) or True)
+    monkeypatch.setattr(sa, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(sa, "write_run_manifest", lambda *a, **k: None)
+    frame = panel(rows)
+    frame.attrs["iwac_source_revision"] = "abc"
+    monkeypatch.setattr(sa, "load_subset_dataframe", lambda *a, **k: frame)
+    monkeypatch.setattr("sys.argv", ["sentiment_agreement.py", "--generation", "2", "--push"])
+    assert sa.main() == 0
+    out, kwargs = pushed[0]
+    names = consensus_columns(2)
+    assert out[names["consensus_polarite"]][:] == ["", "Neutre", None]  # joined on o:id
+    assert kwargs["expected_revision"] == "abc"
+    state["ds"] = out
+    assert sa.main() == 0
+    assert len(pushed) == 1

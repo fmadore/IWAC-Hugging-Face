@@ -23,6 +23,11 @@ contract is unchanged apart from the new columns listed below.
   chooses cutoffs on the production class mix (#65); the defaults 0.91
   (reprint prefilter) and 0.97 (near duplicate) are confirmed.
 
+  > *Note, 2026-12-22:* that confirmation dates from 2026-12-09, one day before
+  > embedding format 3. It was measured on the earlier vectors; a calibration run
+  > on format 3 is pending. The defaults are unchanged. See
+  > [the research validation protocol](research-validation.md).
+
 ## Topic models
 
 - Models are immutable, content-addressed bundles with frozen preprocessing;

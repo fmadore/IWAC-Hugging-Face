@@ -140,7 +140,9 @@ word goes in matters more than whether it is in one at all:
   vanish alone and survive in `al_azhar`, `el_hadj`, `page_facebook`. Generic
   words that head domain compounds belong here too (`grand`, `mondial`,
   `national`, `monde`, `mois`, `jour`, `lieu`, …: `grand_imam`,
-  `ligue_islamique_mondial`, `mois_ramadan`).
+  `ligue_islamique_mondial`, `mois_ramadan`), as do `contre`, `porter` and, in
+  French, `at` (`lutte_contre_terrorisme`, `porter_voile`, `at_tirmidhi`).
+  `aller` and `voir` were measured and stay pre-phrase.
 - `JUNK_COMPOUND_STOPWORDS` — the mirror case: whole phrases that are apparatus
   though each part is legitimate (`university_press` goes, `university_medina`
   stays). Never put a bare word here; it would veto nothing but itself. An
@@ -166,11 +168,27 @@ dataset and stay public, but fits skip them and prediction gives them null
 topic columns (keeping `lda_model_name`). Keep them excluded unless the lists
 are removed from their text. See `docs/lda-model-bundles.md`.
 
+**A model root belongs to one subset and language.** A subset without a preset
+needs `--model-path`; a fit refuses a root holding another model and prediction
+refuses a bundle trained on another subset. `--no-push` (implied by
+`--max-documents`) writes a trial under `<root>/trials/` and leaves
+`current.json` alone. Rows without a topic come from `gates.row_exclusions`
+(reviewed registry plus language guard, recorded separately), shared by fit,
+predict and prevalence.
+
+**A lemma pass clears other-language rows** unless their provenance names a
+model for that row's own language, so French lemmas cannot survive on an Ewé
+article. On `references`, follow the French pass with the English one.
+
 **Uploads merge rather than overwrite.** Each upload fetches from Omeka, loads
 the existing Hub rows, identifies columns present only on the Hub (the computed
 ones), and merges them back on `o:id`. That is what keeps embeddings and topics
-alive across an upload. References also drop source-absent rows by default; explicit retention keeps
-the full historical row privately.
+alive across an upload. Rows absent from the Omeka fetch are dropped with their
+computed values: below the 5 % shrink guard the merge names every one, so read
+that list. For references, explicit retention keeps the full historical row
+privately. An authority without a resource class on Omeka is never fetched, so
+links to it count towards no `frequency`; the `index` upload lists them (2,738
+in December 2026). Fix those on Omeka, never by joining titles.
 
 **Import-smoke tests cannot catch undefined names** used inside `main()` or in a
 rarely-taken branch. CI runs `ruff check` for exactly that reason — F821 for the
@@ -179,7 +197,9 @@ accumulate (rules pinned in `pyproject.toml`; a deliberate availability check
 carries `# noqa: F401`), plus F811 for a redefinition. Without it a refactor
 passes the tests and crashes at runtime. CI pins ruff to the lock's version.
 
-**Caches:** Omeka responses in `.cache_omk*` (gzipped JSON, 24h TTL). Lemma
+**Caches:** Omeka responses in `.cache_omk*` (gzipped JSON, 24h TTL); a class
+listing is one entry, written only after its count check, because cached pages
+of different ages can hide a deletion. Lemma
 (SQLite, `.cache_lemmas/*.sqlite3`, checkpointed incrementally) and embedding
 resume caches are deleted on a successful push, so a leftover file means an
 interrupted run. Both are fingerprinted by the config that produced
@@ -190,7 +210,8 @@ configuration, repo or text version is ignored rather than silently mixed in —
 no manual date-checking needed. Bump `LEMMA_LOGIC_VERSION` (currently 4) whenever
 the lemmatisation output changes for identical input, and `TOKENIZER_VERSION`
 (`iwac_common/text_utils.py`, currently 4) whenever `nb_mots`/MATTR tokenization does;
-both feed persisted provenance, so `missing` mode then recomputes. The text embedding cache
+both feed persisted provenance, so `missing` mode then recomputes. The next bump
+should also drop soft hyphens (U+00AD), which still split words. The text embedding cache
 holds one entry per *chunk*, written after every batch: an interrupted run
 resumes by re-running the same command, in either update mode
 (`--fresh-cache` discards it).
@@ -215,7 +236,9 @@ out); do not quote the old recall/precision. Its first run (2026-11-25)
 chose 0.965 for the near-duplicate cutoff, but from halves stripped of the
 cross-half pairs, all negatives; choosing and reporting on the production class
 mix (2026-12-09, same data) confirms both 0.91 and 0.97 (0.934 operating
-precision, 0.664 recall; see `docs/research-validation.md`). The image resize must stay the Pillow path in
+precision, 0.664 recall; see `docs/research-validation.md`). Those runs predate
+embedding format 3 (2026-12-10), so both cutoffs are pending a re-run on the
+current vectors. The image resize must stay the Pillow path in
 `image_patches`: transformers.js resizes differently (cosine down to 0.92
 against the reference). Consumers embed queries as
 `task: search result | query: {q}` (`_gemma_encoder.QUERY_PREFIX`). On a CPU a
@@ -264,12 +287,15 @@ Subcommand names:
 share `--update-mode {missing,all}` and `-y` (`post-processing/_common.py`):
 explicit flag, else `missing` with `-y` or headless, else a prompt. `-y` never
 means a full recompute — script one with `--update-mode all -y`. Stages push
-nothing when nothing changed. `lda` takes `--mode fit|predict`;
+nothing when nothing changed. `--dry-run` only plans for `lemmas` and the
+embedding stages: no model output. `lda` takes `--mode fit|predict`;
 `sentiment-agreement` and `related` write only with `--push`.
 
 `iwac_common` and `country_mapper` are editable-installed (`pip install -e .
 --no-deps`), so they import from any working directory; scripts (analyses
-included) keep sys.path fallbacks for uninstalled venvs.
+included) keep sys.path fallbacks for uninstalled venvs. Each clone or worktree
+needs its own editable install: `tests/conftest.py` refuses one that points at
+another checkout.
 
 **The local mirror is revision-pinned.** `iwac-mirror` writes typed Parquet
 (`--format csv` for the legacy export) and `data/mirror_manifest.json`,
@@ -331,7 +357,8 @@ the evidence thresholds (`MIN_READABILITY_WORDS`, `MIN_READABILITY_SENTENCES`,
 **Join authorities on ids, not titles.** Content subsets carry `*_ids` beside
 each linked-authority label column; the index frequency and `entity_networks`
 join them to `index.o:id` and fall back to the exact title only for rows
-without ids.
+without ids. Outlets go through `_research.outlet_keys`. Linked authorities absent
+from `index` are counted (`unresolved_subject_ids`), not used.
 
 **Topic modeling:** preserve domain collocations in `constants.py`. Coherence
 is a diagnostic, not a validated quality threshold. Compare seed stability,

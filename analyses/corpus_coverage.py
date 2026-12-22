@@ -10,8 +10,8 @@ import pandas as pd
 
 try:
     from iwac_pipeline.analyses._research import (
-        MISSING, POINT_PRECISIONS, add_input_args, date_exclusions, dates, load_input, present,
-        save_reports, series, source_link, string,
+        MISSING, POINT_PRECISIONS, add_input_args, date_exclusions, dates, load_input,
+        outlet_keys, present, save_reports, series, source_link, string,
     )
     from iwac_pipeline.analyses._stats import language_mask
 except ModuleNotFoundError as exc:
@@ -19,8 +19,8 @@ except ModuleNotFoundError as exc:
         raise
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from _research import (  # noqa: E402
-        MISSING, POINT_PRECISIONS, add_input_args, date_exclusions, dates, load_input, present,
-        save_reports, series, source_link, string,
+        MISSING, POINT_PRECISIONS, add_input_args, date_exclusions, dates, load_input,
+        outlet_keys, present, save_reports, series, source_link, string,
     )
     from _stats import language_mask  # noqa: E402
 
@@ -44,8 +44,7 @@ def _ledger(df: pd.DataFrame, metrics) -> pd.DataFrame:
                           index=df.index)
     for column in ("country", "newspaper", "newspaper_ids", "language"):
         ledger[column] = series(df, column).map(lambda x: string(x, MISSING))
-    ledger["outlet_key"] = ledger["newspaper_ids"].where(
-        ledger["newspaper_ids"].ne(MISSING), ledger["newspaper"])
+    ledger["outlet_key"] = outlet_keys(df, scope_titles=False).fillna(MISSING)
     ledger["pub_date"] = series(df, "pub_date").map(string)
     ledger["year"] = years
     ledger["date_precision"] = precision

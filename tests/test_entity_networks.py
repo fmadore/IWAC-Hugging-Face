@@ -104,3 +104,38 @@ def test_cohort_ids_file_filters_and_is_recorded(tmp_path):
     assert summary["ids_filter"]["rows_kept"] == 3 and summary["ids_filter"]["rows_dropped"] == 3
     manifest = json.loads((output / "entity_networks.manifest.json").read_text(encoding="utf-8"))
     assert manifest["inputs"]["ids_filter"]["ids_in_file"] == 3
+
+
+@pytest.mark.parametrize("arguments, valid", [
+    (["--types", "Personne", "Organisations"], "Lieux, Organisations, Personnes, Événements"),
+    (["--country", "Benin"], "Bénin"),
+])
+def test_unknown_filter_values_are_refused_with_the_valid_ones(tmp_path, monkeypatch, arguments, valid):
+    articles, index = _write_inputs(tmp_path)
+    output = tmp_path / "out"
+    monkeypatch.setattr("sys.argv", ["entity_networks.py", "--input", str(articles), "--index-input", str(index),
+                                     "--output-dir", str(output), *arguments])
+    with pytest.raises(SystemExit, match=valid):
+        en.main()
+    assert not output.exists()  # nothing written over an earlier run
+
+
+def test_links_to_authorities_outside_the_index_are_counted():
+    df = pd.DataFrame({"subject_ids": ["1|2", "2|99", "99|98|99", None, "1"]})
+    assert en.unresolved_subject_ids(df, {"1": "COSIM", "2": "Ramadan"}) == {
+        "ids": 2, "links": 3, "articles": 2, "most_linked": {"99": 2, "98": 1}}
+    assert en.unresolved_subject_ids(pd.DataFrame({"subject": ["COSIM"]}), {})["articles"] == 0
+
+
+def test_unresolved_links_reach_the_console_summary_and_manifest(tmp_path, monkeypatch, capsys):
+    articles, index = _write_inputs(tmp_path)
+    pd.read_parquet(index).iloc[:3].to_parquet(index, index=False)  # drop authority 4, linked by two articles
+    output = tmp_path / "out"
+    monkeypatch.setattr("sys.argv", ["entity_networks.py", "--input", str(articles), "--index-input", str(index),
+                                     "--output-dir", str(output), "--min-node-count", "1"])
+    en.main()
+    expected = {"ids": 1, "links": 2, "articles": 2, "most_linked": {"4": 2}}
+    summary = json.loads((output / "entity_networks_summary.json").read_text(encoding="utf-8"))
+    manifest = json.loads((output / "entity_networks.manifest.json").read_text(encoding="utf-8"))
+    assert summary["unresolved_subject_ids"] == expected == manifest["inputs"]["unresolved_subject_ids"]
+    assert "1 linked subject IDs are absent from the index" in capsys.readouterr().out

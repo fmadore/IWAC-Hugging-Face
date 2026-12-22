@@ -13,8 +13,8 @@ on ``o:id`` flow. The variations the helper accepts are:
 Historical note: ``reference`` used to run ``.ffill(axis=1).bfill(axis=1)``
 after the merge (via a ``fill_after_merge`` flag). That filled NaN cells from
 *adjacent columns* — fabricating values for Hub-only rows and freshly added
-items — and was removed as a data-corruption bug. Outer merges now log the
-count of Hub-only rows instead, so genuinely deleted Omeka items are visible.
+items — and was removed as a data-corruption bug. Every merge now reports its
+Hub-only rows instead, so genuinely deleted Omeka items are visible.
 
 Subset-specific *post-merge* steps (sentiment-column reordering in
 ``articles``, mixed-type-column casting in ``reference``) intentionally stay in
@@ -24,6 +24,7 @@ their scripts; integer dtype coercion is applied by ``upload_runner`` from
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping
 from typing import Iterable, MutableMapping, Optional, Sequence
@@ -42,6 +43,8 @@ from .hub import (
     resolve_hf_token,
 )
 from .schema import DuplicateIdError, dataset_to_pandas, validate_ids, with_canonical_ids
+
+logger = logging.getLogger(__name__)
 
 
 class ShrinkGuardError(RuntimeError):
@@ -236,6 +239,8 @@ def merge_with_hub_dataset(
         min_row_ratio=min_row_ratio, allow_shrink=allow_shrink, console=console,
     )
     _report_new_columns(new_df, existing_df, console)
+    if how != "outer":  # an outer merge reports them per --stale-rows
+        _report_dropped_rows(new_df, existing_df, missing_preserved, baseline_revision, console)
     console.print(
         f"[blue]→[/blue] Merging new Omeka data ({len(new_df)} records) "
         f"with existing Hub data ({len(existing_df)} records)."
@@ -457,6 +462,41 @@ def _check_shrink(
     if not allow_shrink:
         raise ShrinkGuardError(msg)
     console.print(f"[yellow]⚠ Shrink allowed by caller:[/yellow] {msg}")
+
+
+#: Most dropped ids printed in full; the log names the rest.
+MAX_DROPPED_IDS_SHOWN = 50
+
+
+def _report_dropped_rows(
+    new_df: pd.DataFrame,
+    existing_df: pd.DataFrame,
+    preserved: Sequence[str],
+    revision: Optional[str],
+    console: Console,
+) -> list[str]:
+    """Name the Hub rows a left merge leaves out.
+
+    The shrink guard stops only a loss above its threshold. Below it, up to 5 %
+    of a subset (over 800 articles) went with its embeddings and lemmas and no
+    message. Returns the ids, sorted.
+    """
+    kept = set(new_df["o:id"]) | set(preserved)
+    dropped = sorted(set(existing_df["o:id"]) - kept, key=lambda v: (len(v), v))
+    if not dropped:
+        return dropped
+    shown = ", ".join(dropped[:MAX_DROPPED_IDS_SHOWN])
+    more = len(dropped) - MAX_DROPPED_IDS_SHOWN
+    console.print(
+        f"[yellow]⚠[/yellow] {len(dropped):,} Hub row(s) are absent from this Omeka "
+        "fetch and will be removed, with their embeddings, lemmas and other computed "
+        f"values: {shown}" + (f" … and {more:,} more (see the log)" if more > 0 else "")
+        + ". Check that these items were really deleted or reclassified on Omeka."
+        + (f" They remain in the Hub history at revision {revision}." if revision else "")
+    )
+    if more > 0:
+        logger.warning("Hub rows absent from the Omeka fetch: %s", ", ".join(dropped))
+    return dropped
 
 
 def _report_new_columns(new_df: pd.DataFrame, existing_df: pd.DataFrame, console: Console) -> None:

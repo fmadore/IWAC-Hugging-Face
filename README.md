@@ -188,7 +188,7 @@ iwac-publish-public
 | `sentiment-agreement` | Panel agreement report; `--push` adds consensus columns | core |
 | `related` | Top-k related public items from embeddings; `--push` adds `related_articles` | core |
 
-`word-count`, `lexical`, `lemmas`, `hijri`, `embeddings` and `image-embeddings` share two flags: `--update-mode missing` computes only rows without a current value, and `--update-mode all` recomputes every row. Without the flag, a stage uses `missing` when given `-y` or run without a terminal, and prompts otherwise; `-y` never selects a full recompute, so a scripted full run needs `--update-mode all -y`. Before an `all` run, `word-count`, `lexical`, `lemmas` and `hijri` ask for confirmation unless given `-y` or `--dry-run`, or run without a terminal; the embedding stages do not prompt. Word count, lexical metrics, lemmas and embeddings store input and configuration hashes, so `missing` also recomputes values whose text, language or method changed; Hijri dates do not, so a parser change requires `all`. A stage that changes nothing pushes nothing. `lda` takes `--mode fit|predict` and `-y`; `sentiment-agreement` and `related` are report-only unless given `--push`.
+`word-count`, `lexical`, `lemmas`, `hijri`, `embeddings` and `image-embeddings` share two flags: `--update-mode missing` computes only rows without a current value, and `--update-mode all` recomputes every row. Without the flag, a stage uses `missing` when given `-y` or run without a terminal, and prompts otherwise; `-y` never selects a full recompute, so a scripted full run needs `--update-mode all -y`. Before an `all` run overwrites existing values, each of these stages asks for confirmation unless given `-y` or `--dry-run`, or run without a terminal. `--dry-run` never pushes; for `lemmas` and the two embedding stages it only plans, without running the model. Word count, lexical metrics, lemmas and embeddings store input and configuration hashes, so `missing` also recomputes values whose text, language or method changed; Hijri dates do not, so a parser change requires `all`. A stage that changes nothing pushes nothing. `lda` takes `--mode fit|predict` and `-y`; `sentiment-agreement` and `related` are report-only unless given `--push`. An `lda` fit with `--no-push` (implied by `--max-documents`) is a trial, kept apart from the current model.
 
 **Changing code does nothing to published data until its stage is re-run.** The [migration guide](docs/hardening-migration.md) gives the current re-run order.
 
@@ -208,7 +208,7 @@ Report-only: they write to `analyses/output/` with a run manifest and never add 
 | `similarity-calibration` | Re-derives cosine cutoffs for the current vector space | core |
 | `topic-review` | Representative and borderline texts for expert topic review | core |
 
-All share `--input`, `--source local|hub` (`csv` is accepted for `local`), `--revision` and `--output-dir`; `topics`, `topic-sentiment`, `keyness` and `entities` also take an `--ids-file` cohort. See the [research validation protocol](docs/research-validation.md).
+All share `--input`, `--source local|hub` (`csv` is accepted for `local`), `--revision` and `--output-dir`; `topics`, `topic-sentiment`, `keyness` and `entities` also take an `--ids-file` cohort. `keyness` lists the outlets and tested tokens behind each slice and warns when a slice could not be tested (a country covered by one newspaper fails the default `--min-outlets 2`); `entities` counts the linked authorities that are absent from `index`. See the [research validation protocol](docs/research-validation.md).
 
 Two properties of this flow are easy to get wrong:
 
@@ -239,7 +239,7 @@ The corpus-coverage, blinded-annotation, topic-review and reprint-candidate comm
 
 `iwac-mirror --dataset private` creates typed local `data/iwac_*.parquet` files (`--format csv` for the legacy export) from one pinned Hub revision, with `data/mirror_manifest.json` recording the SHA, row counts and file hashes. Offline readers verify that manifest and refuse an interrupted or mixed-revision mirror.
 
-CI compiles every module, runs `ruff check` for undefined names and dead imports, tests the complete production tree across the supported Linux, Windows and Python matrix with a 70% `iwac_common` coverage floor, and checks dependency consistency. It separately runs every installed command's `--help` from a clean wheel install and tests the latest supported dependency ranges. Dependabot tracks Python and GitHub Action updates, while pull requests receive GitHub's dependency review.
+CI compiles every module, runs `ruff check` for undefined names and dead imports, tests the complete production tree across the supported Linux, Windows and Python matrix with an 88% `iwac_common` coverage floor, and checks dependency consistency. It separately runs every installed command's `--help` from a clean wheel install and tests the latest supported dependency ranges, the latter also weekly. Dependabot tracks Python and GitHub Action updates, while pull requests receive GitHub's dependency review.
 
 ## Further documentation
 

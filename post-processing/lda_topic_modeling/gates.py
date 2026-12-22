@@ -31,7 +31,10 @@ Row gates:
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Sequence, Tuple
+
+from .constants import CONFIG_PRESETS, topic_model_exclusions
 
 GATES_VERSION = 1
 
@@ -204,6 +207,40 @@ def language_mismatch(lemma_text: str | None, language: str, min_hits: int = 20)
     others = [sum(counts[w] for w in words) for lang, words in FUNCTION_WORDS.items() if lang != language]
     best_other = max(others, default=0)
     return own_hits + best_other >= min_hits and best_other > own_hits
+
+
+# ── Rows a subset's models never assign ─────────────────────────────
+
+
+@dataclass(frozen=True)
+class RowExclusions:
+    """``{o:id: reason}``, one dict per rule so reports never mix the two."""
+
+    registry: Dict[str, str] = field(default_factory=dict)  # reviewed, TOPIC_MODEL_EXCLUSIONS
+    guard: Dict[str, str] = field(default_factory=dict)     # language guard, per run
+
+    @property
+    def ids(self) -> frozenset:
+        return frozenset(self.registry) | frozenset(self.guard)
+
+
+def row_exclusions(config_name: str, language: str, ids: Sequence[Any] = (), languages: Sequence[Any] = (),
+                   lemma_texts: Sequence[Any] = ()) -> RowExclusions:
+    """The one row rule shared by fit, prediction and the prevalence analysis.
+
+    The registry applies as reviewed. The guard (subsets whose preset sets
+    ``language_guard``) flags the remaining rows catalogued in the model's
+    language whose text reads as another one; without *lemma_texts* it flags
+    nothing.
+    """
+    registry = topic_model_exclusions(config_name)
+    guard = {}
+    if CONFIG_PRESETS.get(config_name, {}).get("language_guard"):
+        reason = f"language guard: text does not read as {language}, its catalogued language"
+        guard = {str(oid): reason for oid, lang, text in zip(ids, languages, lemma_texts)
+                 if lang == language and str(oid) not in registry
+                 and isinstance(text, str) and language_mismatch(text, language)}
+    return RowExclusions(registry, guard)
 
 
 # ── Editions of one work ────────────────────────────────────────────

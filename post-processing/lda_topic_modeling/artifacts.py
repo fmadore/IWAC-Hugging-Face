@@ -13,6 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
+from iwac_common.paths import sha256_file
+
 from .constants import CUSTOM_COLLOCATIONS, POST_PHRASE_STOPWORDS
 from .gates import TextGate
 
@@ -31,14 +33,6 @@ def effective_model_identity(artifact_id: str, preprocessing: dict) -> str:
         digest = hashlib.sha256((artifact_id + preprocessing_fingerprint(preprocessing)).encode()).hexdigest()
         return f"lda-legacy-sha256:{digest}"
     return artifact_id
-
-
-def digest_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            h.update(block)
-    return h.hexdigest()
 
 
 def frozen_preprocessing(stopwords, language, chunk_words, max_chunks_per_doc=None,
@@ -145,7 +139,7 @@ chunks of one source appearing on opposite sides of evaluation.
 
 def _artifact_hashes(directory: Path) -> dict:
     return {
-        p.relative_to(directory).as_posix(): digest_file(p)
+        p.relative_to(directory).as_posix(): sha256_file(p)
         for p in sorted(directory.rglob("*"))
         if p.is_file() and p.name != "bundle.json"
     }
@@ -200,12 +194,12 @@ def resolve_bundle(path: Path) -> tuple[Path, str]:
             candidate = (path / name).resolve()
             if not candidate.is_relative_to(path.resolve()) or not candidate.is_file():
                 raise ValueError(f"Missing or invalid model artifact: {name}")
-            if digest_file(candidate) != expected:
+            if sha256_file(candidate) != expected:
                 raise ValueError(f"Model artifact changed: {name}")
         return path, manifest["model_id"]
     # Hash only legacy model/preprocessing artifacts, never mutable reports.
     files = {
-        p.name: digest_file(p) for p in sorted(path.glob("*"))
+        p.name: sha256_file(p) for p in sorted(path.glob("*"))
         if p.is_file() and (
             p.name.startswith(("lda_model", "dictionary", "bigram_phraser", "trigram_phraser"))
             or p.name == "training_parameters.json"
@@ -232,3 +226,39 @@ def load_preprocessing(directory: Path, *, allow_legacy: bool = False) -> tuple[
     )
     settings["fragment_stopwords"] = params["stopwords"].get("fragments", settings["fragment_stopwords"])
     return settings, params
+
+
+def trained_on(params: dict, preprocessing: dict | None = None) -> dict:
+    """The subset and language a bundle records (None = not recorded)."""
+    extra = params.get("extra", {})
+    return {"config_name": extra.get("config_name"),
+            "language": extra.get("language", (preprocessing or {}).get("language"))}
+
+
+def training_match(trained: dict, config_name: str, language: str) -> dict:
+    """Compare a bundle's training subset/language with the request.
+
+    An unrecorded field counts as a mismatch: fail closed rather than trust an
+    unlabelled model.
+    """
+    requested = {"config_name": config_name, "language": language}
+    mismatched = sorted(k for k in requested if trained[k] != requested[k])
+    return {"trained": trained, "requested": requested, "mismatched_fields": mismatched}
+
+
+def current_training(root: Path) -> dict | None:
+    """What the model a root currently points at was trained on; None if it has none.
+
+    Hashes are not verified: a damaged bundle must not block the fit that
+    replaces it. Unreadable records read as unrecorded.
+    """
+    directory = Path(root)
+    try:
+        if (directory / "current.json").exists():
+            directory /= json.loads((directory / "current.json").read_text(encoding="utf-8"))["bundle"]
+        elif not (directory / "training_parameters.json").exists() and not (directory / "lda_model").exists():
+            return None
+        params = json.loads((directory / "training_parameters.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, KeyError, TypeError):
+        params = {}
+    return trained_on(params, params.get("preprocessing"))

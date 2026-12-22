@@ -78,6 +78,7 @@ import argparse
 import json
 import logging
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -86,42 +87,44 @@ import pandas as pd
 try:
     from iwac_pipeline.analyses._research import (
         OUTPUT_DIR, add_input_args, apply_ids_filter, date_exclusions, in_window, load_input,
-        load_subset_dataframe, point_years, save_reports, sha256, write_run_manifest,
+        load_subset_dataframe, point_years, save_reports, write_run_manifest,
     )
     from iwac_pipeline.analyses._stats import (
         MIN_BOOTSTRAP_CLUSTERS, bh_adjust, bootstrap_mean_ci, excluded_language_counts,
         language_mask, mann_kendall, weighted_least_squares_slope,
     )
-    from iwac_pipeline.processing.lda_topic_modeling.modeling import (
-        count_vocab_tokens, get_topic_label, load_lda_model, tokenize_for_prediction, predict_document,
+    from iwac_pipeline.processing.lda_topic_modeling.modeling import get_topic_label
+    from iwac_pipeline.processing.lda_topic_modeling.constants import (
+        DEFAULT_MIN_TRAIN_TOKENS, preset_model_path, resolve_preset,
     )
-    from iwac_pipeline.processing.lda_topic_modeling.constants import DEFAULT_MIN_TRAIN_TOKENS, resolve_preset, topic_model_exclusions
     from iwac_pipeline.processing.lda_topic_modeling.artifacts import (
-        resolve_bundle, load_preprocessing, prediction_tokenizer_kwargs, text_fingerprint,
-        preprocessing_fingerprint, effective_model_identity,
+        preprocessing_fingerprint, text_fingerprint, trained_on, training_match,
     )
+    from iwac_pipeline.processing.lda_topic_modeling.frozen import FrozenModel
+    from iwac_pipeline.processing.lda_topic_modeling.gates import row_exclusions
 except ModuleNotFoundError as exc:
     if not (exc.name or "").startswith("iwac_pipeline"):
         raise
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from _research import (  # noqa: E402
         OUTPUT_DIR, add_input_args, apply_ids_filter, date_exclusions, in_window, load_input,
-        load_subset_dataframe, point_years, save_reports, sha256, write_run_manifest,
+        load_subset_dataframe, point_years, save_reports, write_run_manifest,
     )
     from _stats import (  # noqa: E402
         MIN_BOOTSTRAP_CLUSTERS, bh_adjust, bootstrap_mean_ci, excluded_language_counts,
         language_mask, mann_kendall, weighted_least_squares_slope,
     )
     # _research put post-processing/ on sys.path.
-    from lda_topic_modeling.modeling import (  # noqa: E402
-        count_vocab_tokens, get_topic_label, load_lda_model, tokenize_for_prediction, predict_document,
+    from lda_topic_modeling.modeling import get_topic_label  # noqa: E402
+    from lda_topic_modeling.constants import (  # noqa: E402
+        DEFAULT_MIN_TRAIN_TOKENS, preset_model_path, resolve_preset,
     )
-    from lda_topic_modeling.constants import DEFAULT_MIN_TRAIN_TOKENS, resolve_preset, topic_model_exclusions  # noqa: E402
     from lda_topic_modeling.artifacts import (  # noqa: E402
-        resolve_bundle, load_preprocessing, prediction_tokenizer_kwargs, text_fingerprint,
-        preprocessing_fingerprint, effective_model_identity,
+        preprocessing_fingerprint, text_fingerprint, trained_on, training_match,
     )
-from iwac_common.paths import workspace_root  # noqa: E402
+    from lda_topic_modeling.frozen import FrozenModel  # noqa: E402
+    from lda_topic_modeling.gates import row_exclusions  # noqa: E402
+from iwac_common.paths import sha256_file, workspace_root  # noqa: E402
 
 from rich import box  # noqa: E402
 from rich.console import Console  # noqa: E402
@@ -140,7 +143,7 @@ def load_theta_export(path, model_id, repo_id, config, current_rows, n_topics, p
     metadata = json.loads(path.with_name("doc_topics.metadata.json").read_text(encoding="utf-8"))
     if (metadata.get("model_id"), metadata.get("repo_id"), metadata.get("config_name")) != (model_id, repo_id, config):
         raise ValueError("Theta export belongs to a different model or dataset")
-    if metadata.get("sha256") != sha256(path):
+    if metadata.get("sha256") != sha256_file(path):
         raise ValueError("Theta export checksum mismatch")
     if metadata.get("preprocessing_sha256") != preprocessing_fingerprint(preprocessing):
         raise ValueError("Theta export preprocessing changed or is unrecorded")
@@ -195,7 +198,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--trend-test", choices=["none", "mann-kendall"], default="none",
                         help="Optional Mann–Kendall assumes independent annual observations; default is descriptive only")
     parser.add_argument("--min-docs-year", type=int, default=20,
-                        help="Years with fewer French docs are excluded from trend fitting")
+                        help="Years with fewer eligible documents are excluded from trend fitting")
     parser.add_argument("--min-docs-cell", type=int, default=10,
                         help="Drop year×country cells with fewer docs from the country output")
     parser.add_argument("--bootstrap", type=int, default=200,
@@ -213,30 +216,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 def default_model_path(config: str, language: str | None = None) -> tuple[Path, str]:
     """``(model root, language)`` the LDA stage uses for this subset and language."""
-    language, preset = resolve_preset(config, language)
-    return workspace_root() / preset.get("model_path", "lda_model"), language
+    return workspace_root() / preset_model_path(config, language), resolve_preset(config, language)[0]
 
 
-def training_match(bundle: dict, config: str, language: str) -> dict:
-    """Compare the bundle's recorded training subset/language with the request.
-
-    A field the bundle does not record counts as a mismatch: the check fails
-    closed rather than trusting an unlabelled model.
-    """
-    trained = {"config_name": bundle.get("trained_config"), "language": bundle.get("trained_language")}
-    requested = {"config_name": config, "language": language}
-    mismatched = sorted(k for k in trained if trained[k] != requested[k])
-    return {"trained": trained, "requested": requested, "mismatched_fields": mismatched}
-
-
-def check_training_match(bundle: dict, config: str, language: str, *, allow_cross_corpus: bool) -> dict:
+def check_training_match(model_id: str, trained: dict, config: str, language: str, *,
+                         allow_cross_corpus: bool) -> dict:
     """Abort on a subset/language mismatch unless cross-corpus use is explicit."""
-    match = training_match(bundle, config, language)
+    match = training_match(trained, config, language)
     match["cross_corpus_allowed"] = bool(allow_cross_corpus)
     if match["mismatched_fields"] and not allow_cross_corpus:
         raise SystemExit(
-            f"LDA bundle {bundle['id']} was trained on config={match['trained']['config_name']!r}, "
-            f"language={match['trained']['language']!r}; this run requests config={config!r}, "
+            f"LDA bundle {model_id} was trained on config={trained['config_name']!r}, "
+            f"language={trained['language']!r}; this run requests config={config!r}, "
             f"language={language!r}. Its topics do not describe these documents' lda_topic_id. "
             "Omit --model-path to use the subset's own model, or pass --allow-cross-corpus-model "
             "to apply it deliberately (recorded in the run manifest)."
@@ -244,45 +235,46 @@ def check_training_match(bundle: dict, config: str, language: str, *, allow_cros
     return match
 
 
-def load_bundle(model_path, *, allow_legacy: bool) -> dict:
-    model_dir, model_id = resolve_bundle(Path(model_path))
-    preprocessing, saved_params = load_preprocessing(model_dir, allow_legacy=allow_legacy)
-    model_id = effective_model_identity(model_id, preprocessing)
-    lda_model, dictionary, phraser = load_lda_model(model_dir, logging.getLogger(__name__))
-    n_topics = lda_model.num_topics
-    saved_labels = saved_params.get("topic_labels", {})
-    labels = {tid: saved_labels.get(str(tid), get_topic_label(lda_model, tid, language=preprocessing["language"]))
-              for tid in range(n_topics)}
-    # Models fitted before the floor was recorded all used the default.
-    extra = saved_params.get("extra", {})
-    floor = int(extra.get("min_train_tokens", DEFAULT_MIN_TRAIN_TOKENS))
-    return {"dir": model_dir, "id": model_id, "preprocessing": preprocessing, "model": lda_model,
-            "dictionary": dictionary, "phraser": phraser, "n_topics": n_topics, "labels": labels,
-            "min_vocab_tokens": floor, "trained_config": extra.get("config_name"),
-            "trained_language": extra.get("language", preprocessing.get("language"))}
+def load_model(model_path, *, allow_legacy: bool) -> FrozenModel:
+    model = FrozenModel.load(Path(model_path), allow_legacy=allow_legacy, logger=logging.getLogger(__name__))
+    saved = model.topic_labels or {}
+    model.topic_labels = {
+        tid: saved[tid] if tid in saved
+        else get_topic_label(model.lda_model, tid, language=model.preprocessing["language"])
+        for tid in range(model.num_topics)}
+    return model
+
+
+def evidence_floor(model: FrozenModel, requested: int | None) -> int:
+    """The requested floor, else the model's own (the default 5 before it was recorded)."""
+    recorded = model.params.get("extra", {}).get("min_train_tokens", DEFAULT_MIN_TRAIN_TOKENS)
+    return int(recorded) if requested is None else requested
 
 
 def eligibility(df: pd.DataFrame, language: str, args) -> tuple[pd.Series, pd.Series, dict]:
     """``(mask, years, counts)`` for model language, nonblank text and a point year in window.
 
-    Rows in the subset's reviewed topic-model exclusion registry are left
-    out and counted, as the LDA stage leaves their ``lda_topic_id`` null.
+    Rows the LDA stage leaves without a topic are left out too, by the same
+    rule (``gates.row_exclusions``): the subset's reviewed exclusion registry
+    and, where configured, its language guard, counted separately.
     """
     years, precision = eligible_years(df["pub_date"])
     language_ok = language_mask(df["language"], language, include_unknown=args.include_unknown_language)
     has_text = df["lemma_nostop"].astype("string").fillna("").str.strip().ne("")
     valid_year = in_window(years, args.year_min, args.year_max)
-    registry = set(topic_model_exclusions(getattr(args, "config", "") or ""))
-    excluded = (df["o:id"].astype(str).isin(registry) if "o:id" in df
-                else pd.Series(False, index=df.index))
-    mask = language_ok & has_text & valid_year & ~excluded
+    excluded = row_exclusions(getattr(args, "config", ""), language, df.get("o:id", ()), df["language"],
+                              df.get("lemma_text", ()))
+    ids = df["o:id"].astype(str) if "o:id" in df else pd.Series("", index=df.index)
+    candidates = language_ok & has_text & valid_year
+    mask = candidates & ~ids.isin(excluded.ids)
     counts = {"docs_loaded": int(len(df)), "docs_eligible": int(mask.sum()),
               "dates": date_exclusions(precision),
               "docs_outside_year_window": int((years.notna() & ~valid_year).sum()),
               "docs_excluded_language": int((~language_ok).sum()),
               "excluded_language_labels": excluded_language_counts(df["language"], language_ok),
               "docs_without_text": int((language_ok & ~has_text).sum()),
-              "docs_excluded_by_registry": int((language_ok & has_text & valid_year & excluded).sum())}
+              "docs_excluded_by_registry": int((candidates & ids.isin(excluded.registry)).sum()),
+              "docs_excluded_by_language_guard": int((candidates & ids.isin(excluded.guard)).sum())}
     return mask, years, counts
 
 
@@ -302,7 +294,7 @@ def outlet_clusters(df: pd.DataFrame, idx, unit: str) -> pd.Series | None:
                      index=outlets.index)
 
 
-def document_vectors(df: pd.DataFrame, idx, bundle: dict, reused: dict,
+def document_vectors(df: pd.DataFrame, idx, model: FrozenModel, reused: dict,
                      min_vocab_tokens: int = 0) -> tuple[list, np.ndarray, int]:
     """Full topic distribution per eligible document, and the number left out
     below the evidence floor. Rows without model vocabulary drop out too.
@@ -313,7 +305,6 @@ def document_vectors(df: pd.DataFrame, idx, bundle: dict, reused: dict,
     The floor is checked on the tokens, so a reused theta is filtered alike.
     """
     kept, vectors, below = [], [], 0
-    tokenizer_kwargs = prediction_tokenizer_kwargs(bundle["preprocessing"])
     with Progress(
         SpinnerColumn(), TextColumn("[bold blue]{task.description}"), BarColumn(),
         TaskProgressColumn(), TimeElapsedColumn(), console=console,
@@ -323,25 +314,18 @@ def document_vectors(df: pd.DataFrame, idx, bundle: dict, reused: dict,
             vec = reused.get(str(df.at[i, "o:id"]))
             tokens = None
             if vec is None or min_vocab_tokens:
-                tokens = tokenize_for_prediction(df.at[i, "lemma_nostop"], phraser=bundle["phraser"],
-                                                 **tokenizer_kwargs)
-            if min_vocab_tokens and tokens and count_vocab_tokens(bundle["dictionary"], tokens) < min_vocab_tokens:
+                tokens = model.tokenize(df.at[i, "lemma_nostop"])
+            if min_vocab_tokens and tokens and model.evidence(tokens) < min_vocab_tokens:
                 below += 1
                 progress.update(task, advance=1)
                 continue
             if vec is None:
-                result = predict_document(bundle["model"], bundle["dictionary"], tokens,
-                                          chunk_words=bundle["preprocessing"]["chunk_words"],
-                                          chunk_weighting=bundle["preprocessing"].get(
-                                              "chunk_weighting", "all_tokens"),
-                                          return_distribution=True, topic_labels=bundle["labels"])
-                vec = np.asarray(result[4]) if result[4] is not None else None
+                vec = model.infer(tokens)
             if vec is not None:
                 kept.append(i)
                 vectors.append(vec)
             progress.update(task, advance=1)
-    n_topics = bundle["n_topics"]
-    return kept, (np.vstack(vectors) if vectors else np.empty((0, n_topics))), below
+    return kept, (np.vstack(vectors) if vectors else np.empty((0, model.num_topics))), below
 
 
 def standard_weights(countries: pd.Series) -> dict:
@@ -373,7 +357,7 @@ def standardized_series(theta: np.ndarray, years: pd.Series, countries: pd.Serie
     return out
 
 
-def yearly_prevalence(theta, years, clusters, bundle, args, standardized=None) -> pd.DataFrame:
+def yearly_prevalence(theta, years, clusters, model, args, standardized=None) -> pd.DataFrame:
     rows = []
     for y in sorted(years.unique()):
         in_year = (years == y).to_numpy()
@@ -393,8 +377,8 @@ def yearly_prevalence(theta, years, clusters, bundle, args, standardized=None) -
             status = "ok"
         prev = m.mean(axis=0)
         std, coverage = standardized.get(int(y), (None, None)) if standardized is not None else (None, None)
-        for t in range(bundle["n_topics"]):
-            row = {"year": int(y), "lda_model_name": bundle["id"], "topic_id": t, "label": bundle["labels"][t],
+        for t in range(model.num_topics):
+            row = {"year": int(y), "lda_model_name": model.model_id, "topic_id": t, "label": model.topic_labels[t],
                    "prevalence": prev[t], "n_docs": int(m.shape[0]), "n_clusters": n_clusters,
                    "ci_low": float(lo[t]) if lo is not None else None,
                    "ci_high": float(hi[t]) if hi is not None else None, "ci_status": status}
@@ -405,7 +389,7 @@ def yearly_prevalence(theta, years, clusters, bundle, args, standardized=None) -
     return pd.DataFrame(rows)
 
 
-def country_year_prevalence(theta, years, countries, bundle, min_docs_cell) -> tuple[pd.DataFrame, int]:
+def country_year_prevalence(theta, years, countries, model, min_docs_cell) -> tuple[pd.DataFrame, int]:
     columns = ["year", "country", "lda_model_name", "topic_id", "label", "prevalence", "n_docs"]
     frame = pd.DataFrame({"year": years.to_numpy(), "country": countries.to_numpy()})
     frame = frame[frame["country"].notna() & frame["country"].astype(str).str.strip().ne("")]
@@ -415,20 +399,20 @@ def country_year_prevalence(theta, years, countries, bundle, min_docs_cell) -> t
             dropped += 1
             continue
         prev = theta[group.index.to_numpy()].mean(axis=0)
-        rows += [{"year": int(y), "country": c, "lda_model_name": bundle["id"], "topic_id": t,
-                  "label": bundle["labels"][t], "prevalence": prev[t], "n_docs": len(group)}
-                 for t in range(bundle["n_topics"])]
+        rows += [{"year": int(y), "country": c, "lda_model_name": model.model_id, "topic_id": t,
+                  "label": model.topic_labels[t], "prevalence": prev[t], "n_docs": len(group)}
+                 for t in range(model.num_topics)]
     return pd.DataFrame(rows, columns=columns), dropped
 
 
-def topic_trends(prev_year: pd.DataFrame, bundle, args) -> tuple[pd.DataFrame, list]:
+def topic_trends(prev_year: pd.DataFrame, model, args) -> tuple[pd.DataFrame, list]:
     """n-weighted slope (+ optional Mann–Kendall/BH) on the raw series over solid years."""
     per_year = prev_year.drop_duplicates("year").set_index("year")["n_docs"]
     solid_years = sorted(int(y) for y, n in per_year.items() if n >= args.min_docs_year)
     weights = np.array([per_year[y] for y in solid_years], dtype=float)
     table = prev_year.pivot(index="year", columns="topic_id", values="prevalence")
     trends, mk_pvals = [], []
-    for t in range(bundle["n_topics"]):
+    for t in range(model.num_topics):
         series = table.loc[solid_years, t].to_numpy(dtype=float) if solid_years else np.array([])
         if len(solid_years) >= 2:
             slope = weighted_least_squares_slope(solid_years, series, weights)
@@ -444,7 +428,7 @@ def topic_trends(prev_year: pd.DataFrame, bundle, args) -> tuple[pd.DataFrame, l
             peak_year, peak_prev = int(solid_years[int(np.argmax(smoothed))]), float(smoothed.max())
         else:
             peak_year, peak_prev = None, None
-        trends.append({"lda_model_name": bundle["id"], "topic_id": t, "label": bundle["labels"][t],
+        trends.append({"lda_model_name": model.model_id, "topic_id": t, "label": model.topic_labels[t],
                        "mean_prevalence": mean_prev,
                        "slope_per_decade_pp": slope * 10 * 100,  # percentage points per decade
                        "mk_p_value": mk_p, "peak_year": peak_year, "peak_prevalence": peak_prev})
@@ -494,117 +478,157 @@ def print_trends(trends_df: pd.DataFrame, trend_test: str, n_topics: int) -> Non
                               directional_trends(sig, "declining"), show_q=tested))
 
 
-def main() -> None:
+def parse_args() -> argparse.Namespace:
     parser = build_parser()
     args = parser.parse_args()
     if args.bootstrap < 0 or args.min_docs_year < 1 or args.min_docs_cell < 1 or args.year_min > args.year_max:
         parser.error("Bootstrap must be nonnegative, count thresholds positive, and year bounds ordered")
     if args.min_vocab_tokens is not None and args.min_vocab_tokens < 0:
         parser.error("--min-vocab-tokens must be nonnegative")
-    console.print(Panel.fit(
-        "[bold cyan]Topic Prevalence Over Time[/bold cyan]\n"
-        "[dim]Probability-weighted LDA topic shares per year / country[/dim]",
-        border_style="cyan",
-    ))
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    default_path, language = default_model_path(args.config, args.language)
-    model_path = Path(args.model_path) if args.model_path else default_path
-    bundle = load_bundle(model_path, allow_legacy=args.allow_legacy_preprocessing)
-    training = check_training_match(bundle, args.config, language,
-                                    allow_cross_corpus=args.allow_cross_corpus_model)
+    return args
+
+
+def select_model(args) -> tuple[FrozenModel, dict]:
+    """The requested model and how its training corpus compares with the request."""
+    if args.model_path:
+        path, language = Path(args.model_path), resolve_preset(args.config, args.language)[0]
+    else:
+        path, language = default_model_path(args.config, args.language)
+    model = load_model(path, allow_legacy=args.allow_legacy_preprocessing)
+    training = check_training_match(model.model_id, trained_on(model.params, model.preprocessing), args.config,
+                                    language, allow_cross_corpus=args.allow_cross_corpus_model)
     if training["mismatched_fields"]:
         console.print(f"[yellow]⚠[/yellow] Cross-corpus model (explicit): trained on "
                       f"{training['trained']}, applied to {training['requested']}")
-    preprocessing, n_topics = bundle["preprocessing"], bundle["n_topics"]
+    return model, training
 
-    loaded = load_input(args, loader=load_subset_dataframe, columns=[
-        "o:id", "lemma_nostop", "language", "pub_date", "country", "newspaper_ids", "newspaper"])
-    df = apply_ids_filter(loaded, args)
-    mask, years, counts = eligibility(df, preprocessing["language"], args)
-    console.print(f"[blue]→[/blue] {counts['docs_eligible']:,} eligible {preprocessing['language']} documents "
+
+def load_documents(args) -> pd.DataFrame:
+    columns = ["o:id", "lemma_nostop", "language", "pub_date", "country", "newspaper_ids", "newspaper"]
+    guarded = resolve_preset(args.config, args.language)[1].get("language_guard")
+    if guarded:
+        columns.append("lemma_text")
+    df = apply_ids_filter(load_input(args, loader=load_subset_dataframe, columns=columns), args)
+    if guarded and "lemma_text" not in df:
+        console.print("[yellow]⚠[/yellow] No lemma_text column: the language guard is skipped, so rows the Hub "
+                      "leaves without a topic may be counted")
+    return df
+
+
+@dataclass
+class ScoredDocuments:
+    """Eligible documents with a theta, aligned row by row."""
+
+    theta: np.ndarray
+    years: pd.Series
+    countries: pd.Series
+    clusters: pd.Series | None
+    counts: dict  # denominators and exclusions, for the summary
+
+
+def score_documents(df: pd.DataFrame, model: FrozenModel, args) -> ScoredDocuments:
+    language = model.preprocessing["language"]
+    mask, years, counts = eligibility(df, language, args)
+    console.print(f"[blue]→[/blue] {counts['docs_eligible']:,} eligible {language} documents "
                   f"with text and a point year; {counts['dates']['excluded']:,} without a point date")
     if not mask.any():
         raise ValueError("No documents meet the language/text/date requirements")
     # Sorted by item id, so a fixed seed gives the same bands whatever the
     # row order of the input.
     idx = df.loc[mask].sort_values("o:id", key=lambda ids: ids.astype(str), kind="stable").index
-    min_vocab = bundle["min_vocab_tokens"] if args.min_vocab_tokens is None else args.min_vocab_tokens
-    reused_theta = (load_theta_export(args.theta_path, bundle["id"], args.repo, args.config, df.loc[mask],
-                                      n_topics, preprocessing) if args.theta_path else {})
-    clusters_all = outlet_clusters(df, idx, args.bootstrap_unit)
-    kept, theta, below_floor = document_vectors(df, idx, bundle, reused_theta, min_vocab)
-    if below_floor:
-        console.print(f"[yellow]ℹ[/yellow] Left out {below_floor:,} document(s) below the evidence floor "
-                      f"({min_vocab} in-vocabulary tokens)")
+    floor = evidence_floor(model, args.min_vocab_tokens)
+    reused = (load_theta_export(args.theta_path, model.model_id, args.repo, args.config, df.loc[mask],
+                                model.num_topics, model.preprocessing) if args.theta_path else {})
+    clusters = outlet_clusters(df, idx, args.bootstrap_unit)
+    kept, theta, below = document_vectors(df, idx, model, reused, floor)
+    if below:
+        console.print(f"[yellow]ℹ[/yellow] Left out {below:,} document(s) below the evidence floor "
+                      f"({floor} in-vocabulary tokens)")
     if not kept:
         raise ValueError("Eligible documents contain no vocabulary recognized by this model")
-    doc_years = years.loc[kept].astype(int).reset_index(drop=True)
-    countries = df.loc[kept, "country"].astype("string").str.strip().replace("", pd.NA).reset_index(drop=True)
-    clusters = clusters_all.loc[kept].reset_index(drop=True) if clusters_all is not None else None
+    counts = {"theta_rows_reused": len(reused), "docs_used": len(kept), **counts,
+              "min_vocab_tokens": floor, "docs_below_min_evidence": below,
+              "docs_without_model_vocabulary": counts["docs_eligible"] - len(kept) - below}
+    return ScoredDocuments(
+        theta=theta,
+        years=years.loc[kept].astype(int).reset_index(drop=True),
+        countries=df.loc[kept, "country"].astype("string").str.strip().replace("", pd.NA).reset_index(drop=True),
+        clusters=clusters.loc[kept].reset_index(drop=True) if clusters is not None else None,
+        counts=counts)
+
+
+def standardization_summary(weights: dict, docs: ScoredDocuments, per_year: pd.DataFrame) -> dict:
+    return {
+        "method": "direct; fixed country weights = share of analysed documents over the whole window",
+        "weights": weights,
+        "complete_years": int(per_year["standard_weight_coverage"].ge(1 - 1e-9).sum()),
+        "documents_without_country": int(docs.countries.isna().sum()),
+        "note": "Reported beside the raw series; years missing any weighted country have no standardised value."}
+
+
+def main() -> None:
+    args = parse_args()
+    console.print(Panel.fit(
+        "[bold cyan]Topic Prevalence Over Time[/bold cyan]\n"
+        "[dim]Probability-weighted LDA topic shares per year / country[/dim]",
+        border_style="cyan",
+    ))
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    model, training = select_model(args)
+    df = load_documents(args)
+    docs = score_documents(df, model, args)
 
     weights, standardized = {}, None
     if args.standardize == "country":
-        weights = standard_weights(countries)
-        standardized = standardized_series(theta, doc_years, countries, weights)
-    prev_year = yearly_prevalence(theta, doc_years, clusters, bundle, args, standardized)
-    prev_yc, dropped_cells = country_year_prevalence(theta, doc_years, countries, bundle, args.min_docs_cell)
+        weights = standard_weights(docs.countries)
+        standardized = standardized_series(docs.theta, docs.years, docs.countries, weights)
+    prev_year = yearly_prevalence(docs.theta, docs.years, docs.clusters, model, args, standardized)
+    prev_yc, dropped_cells = country_year_prevalence(docs.theta, docs.years, docs.countries, model,
+                                                     args.min_docs_cell)
     if dropped_cells:
         console.print(f"[yellow]ℹ[/yellow] Dropped {dropped_cells} year×country cell(s) with < {args.min_docs_cell} docs")
-    insufficient = prev_year.drop_duplicates("year")["ci_status"].eq("insufficient_clusters").sum()
-    single_doc_years = int(prev_year.drop_duplicates("year")["ci_status"].eq("insufficient_docs").sum())
+    per_year = prev_year.drop_duplicates("year")
+    insufficient = int(per_year["ci_status"].eq("insufficient_clusters").sum())
     if insufficient:
         console.print(f"[yellow]⚠[/yellow] {insufficient} year(s) have fewer than {MIN_BOOTSTRAP_CLUSTERS} outlets: "
                       "no band reported (insufficient clusters, not zero width)")
-    trends_df, solid_years = topic_trends(prev_year, bundle, args)
-    print_trends(trends_df, args.trend_test, n_topics)
+    trends_df, solid_years = topic_trends(prev_year, model, args)
+    print_trends(trends_df, args.trend_test, model.num_topics)
 
-    lda_model = bundle["model"]
-    labels_df = pd.DataFrame([{"lda_model_name": bundle["id"], "topic_id": t, "label": bundle["labels"][t],
-                               "top_words": ", ".join(w for w, _ in lda_model.show_topic(t, topn=10))}
-                              for t in range(n_topics)])
-    per_year = prev_year.drop_duplicates("year")
+    labels_df = pd.DataFrame([{"lda_model_name": model.model_id, "topic_id": t, "label": model.topic_labels[t],
+                               "top_words": ", ".join(w for w, _ in model.lda_model.show_topic(t, topn=10))}
+                              for t in range(model.num_topics)])
     summary = {
-        "model_dir": str(bundle["dir"]),
-        "model_id": bundle["id"],
+        "model_dir": str(model.model_dir),
+        "model_id": model.model_id,
         "model_training_match": training,
         "estimand": "Mean topic probability among eligible archived documents, conditional on the fitted model",
         "uncertainty": "Conditional resampling; excludes archive selection, OCR and fitted-model uncertainty",
         "bootstrap_unit": args.bootstrap_unit,
         "bootstrap_seed": args.seed,
         "min_bootstrap_clusters": MIN_BOOTSTRAP_CLUSTERS if args.bootstrap_unit == "newspaper" else None,
-        "years_with_insufficient_clusters": int(insufficient),
-        "years_with_insufficient_docs": single_doc_years,
+        "years_with_insufficient_clusters": insufficient,
+        "years_with_insufficient_docs": int(per_year["ci_status"].eq("insufficient_docs").sum()),
         "trend_test": args.trend_test,
         "trend_test_assumption": "Independent annual observations" if args.trend_test != "none" else None,
         "trend_series": "raw (pooled) prevalence",
-        "standardization": None if standardized is None else {
-            "method": "direct; fixed country weights = share of analysed documents over the whole window",
-            "weights": weights,
-            "complete_years": int(per_year["standard_weight_coverage"].ge(1 - 1e-9).sum()),
-            "documents_without_country": int(countries.isna().sum()),
-            "note": "Reported beside the raw series; years missing any weighted country have no standardised value."},
-        "theta_rows_reused": len(reused_theta),
-        "num_topics": n_topics,
-        "docs_used": len(kept),
-        **counts,
-        "min_vocab_tokens": min_vocab,
-        "docs_below_min_evidence": below_floor,
-        "docs_without_model_vocabulary": counts["docs_eligible"] - len(kept) - below_floor,
-        "years_covered": [int(doc_years.min()), int(doc_years.max())],
+        "standardization": standardization_summary(weights, docs, per_year) if standardized is not None else None,
+        "num_topics": model.num_topics,
+        **docs.counts,
+        "years_covered": [int(docs.years.min()), int(docs.years.max())],
         "trend_year_window": [solid_years[0], solid_years[-1]] if solid_years else None,
         "min_docs_year": args.min_docs_year,
         "year_country_cells_dropped": dropped_cells,
         "topics": trends_df.to_dict("records"),
     }
-    params = bundle["dir"] / "training_parameters.json"
     save_reports(args, df, "topic_prevalence",
                  {"year": prev_year, "year_country": prev_yc, "topic_labels.csv": labels_df}, summary,
                  writer=write_run_manifest, inputs={
-                     "model_dir": str(bundle["dir"]), "model_id": bundle["id"],
+                     "model_dir": str(model.model_dir), "model_id": model.model_id,
                      "model_training_match": training,
-                     "preprocessing_sha256": preprocessing_fingerprint(preprocessing),
-                     "theta_sha256": sha256(Path(args.theta_path)) if args.theta_path else None,
-                     "training_parameters": json.loads(params.read_text(encoding="utf-8")) if params.exists() else None,
+                     "preprocessing_sha256": preprocessing_fingerprint(model.preprocessing),
+                     "theta_sha256": sha256_file(Path(args.theta_path)) if args.theta_path else None,
+                     "training_parameters": model.params,
                  })
     console.print(f"\n[green]✓[/green] Outputs in [cyan]{args.output_dir}[/cyan]")
 

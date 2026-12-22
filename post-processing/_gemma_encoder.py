@@ -137,6 +137,10 @@ def image_patches(image) -> tuple[np.ndarray, np.ndarray, int]:
     return padded, padded_positions, len(patches) // POOLING_KERNEL ** 2
 
 
+# Texts tokenized at once when only their length is wanted.
+TOKENIZER_SLICE = 256
+
+
 class GemmaEncoder:
     """fp32 ONNX sessions for text (and optionally images) at the pinned revisions."""
 
@@ -169,7 +173,13 @@ class GemmaEncoder:
         self.providers = self.text.get_providers()
 
     def token_lengths(self, texts: Sequence[str]) -> List[int]:
-        return [len(encoding.ids) for encoding in self.tokenizer.encode_batch(list(texts))]
+        """Token count of each text, tokenized in slices: the tokenizer's full
+        encodings of a whole subset at once would take several GB."""
+        return [
+            len(encoding.ids)
+            for start in range(0, len(texts), TOKENIZER_SLICE)
+            for encoding in self.tokenizer.encode_batch(list(texts[start:start + TOKENIZER_SLICE]))
+        ]
 
     def _run(self, input_ids: np.ndarray, attention_mask: np.ndarray, image_features=None) -> np.ndarray:
         feed = {"input_ids": input_ids, "attention_mask": attention_mask,

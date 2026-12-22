@@ -347,7 +347,14 @@ async def _fetch_items(spec: UploadSpec, api: OmekaApiClient, console: Console) 
     console.print("\n[bold cyan]Step 1:[/bold cyan] Fetching items from Omeka API...")
     items: list = []
     for rcid in spec.resource_class_ids:
-        items.extend(await api.fetch_items(rcid))
+        batch = await api.fetch_items(rcid)
+        if not batch and len(spec.resource_class_ids) > 1:
+            # A small class can vanish without tripping the shrink guard.
+            console.print(
+                f"[yellow]⚠[/yellow] Resource class {rcid} returned no items. "
+                "If it is not really empty, check the API key's access before pushing."
+            )
+        items.extend(batch)
     if items:
         console.print(f"[green]✓[/green] Fetched {len(items)} items from Omeka.")
     return items
@@ -575,11 +582,12 @@ async def _run(spec: UploadSpec, args: argparse.Namespace, console: Console, log
 
         items = await _fetch_items(spec, api, console)
         if not items:
+            # Non-zero: a scheduled run must not read this as a refresh.
             console.print(
-                "[bold yellow]⚠ Warning:[/bold yellow] No items returned from "
+                "[bold red]✗ Error:[/bold red] No items returned from "
                 "Omeka API. Existing Hub dataset left untouched."
             )
-            return 0
+            return 1
         records, mapping_errors = await _map_items(spec, items, api, args, console, logger)
         if not records:
             console.print("[bold red]✗ Error:[/bold red] No records were successfully mapped.")
@@ -608,8 +616,8 @@ async def _run(spec: UploadSpec, args: argparse.Namespace, console: Console, log
 
         console.print("\n[bold cyan]Step 3:[/bold cyan] Preparing and pushing to Hub...")
         if merged.frame.empty:
-            console.print("[yellow]ℹ[/yellow] Final dataset is empty. No push performed.")
-            return 0
+            console.print("[bold red]✗ Error:[/bold red] Final dataset is empty. No push performed.")
+            return 1
         # A left-merge fills a brand-new item's embedding cell with NaN; make
         # it a real null before the contract check and the Arrow conversion.
         merged.frame = normalize_embedding_nulls(merged.frame, spec.config_name)

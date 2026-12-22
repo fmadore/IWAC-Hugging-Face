@@ -4,6 +4,7 @@ Modules:
     hub:           The single verified gateway for every Hub write, plus the
                    fail-closed baseline reads and the local repo write lock.
                    Nothing else in this repo may call ``push_to_hub``.
+    hub_lock:      The machine-local lock serializing writes to one repo.
     schema:        Canonical subset registry (names, Omeka resource-class ids,
                    content and embedding columns) and the dataframe contracts
                    checked before a push.
@@ -30,7 +31,8 @@ Modules:
                    write gateway (item/property visibility, neighbour lists).
     settings:      Startup .env loading (honours ``IWAC_ENV_FILE``) and the
                    lazy repository-id getters.
-    paths:         The writable workspace root, kept apart from installed code.
+    paths:         The writable workspace root, kept apart from installed code,
+                   and the file checksum used by manifests and bundles.
 
 Installable via ``pip install -e . --no-deps`` (see pyproject.toml), which
 makes ``iwac_common`` and ``country_mapper`` importable without sys.path
