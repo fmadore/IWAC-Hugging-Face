@@ -18,9 +18,11 @@ holds the canonical versions of that plumbing:
 - computing: :func:`map_with_progress` (``ds.map`` + Rich bar + cache-busting)
 - column placement: :func:`reorder_columns_after`
 - pushing: :func:`push_dataset`, :func:`print_dry_run_panel`
+- the whole flow of a stage that fills columns from one source column
+  (word count, lexical metrics, Hijri dates, lemmas): :func:`run_column_stage`
 
-The per-script metric functions, argparse surfaces, and summary panels stay
-in each script — only the genuinely shared flow lives here (no framework).
+The per-script metric functions, argparse surfaces and reports stay in each
+script — only the genuinely shared flow lives here (no framework).
 """
 
 from __future__ import annotations
@@ -29,10 +31,11 @@ import logging
 import os
 import sys
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from huggingface_hub import dataset_info, get_token, login
+from huggingface_hub import get_token, login
 from rich.console import Console
 from rich.panel import Panel
 from rich.progress import (
@@ -69,6 +72,7 @@ except ImportError:  # venv without the editable install
 
 from iwac_common.hub import (  # noqa: E402
     HubBaselineUnavailableError,
+    get_repo_configs,
     get_repo_revision,
     load_hub_columns,
     push_dataset_verified,
@@ -178,11 +182,14 @@ def _read_local_mirror(path: Path, columns: Optional[List[str]]):
         return arrow_to_pandas(pq.read_table(path, columns=wanted))
     # A requested column the mirror lacks (e.g. one added after the mirror was
     # taken) is skipped, as the Hub path skips it.
-    wanted_set = set(columns) if columns else None
+    header = pd.read_csv(path, nrows=0).columns
+    # Ids and dates are text: inferred as numbers, a column of year-only dates
+    # or single ids holding one blank would read back as "1995.0".
+    text = [c for c in header if c in ("o:id", "pub_date") or c.endswith("_ids")]
     return pd.read_csv(
         path,
-        usecols=(lambda c: c in wanted_set) if wanted_set is not None else None,
-        dtype={"o:id": str},
+        usecols=[c for c in header if c in set(columns)] if columns else None,
+        dtype=dict.fromkeys(text, str),
         low_memory=False,
     )
 
@@ -272,22 +279,32 @@ def load_subset_dataframe(
 
 
 def _git_state() -> Dict[str, Any]:
-    """Code SHA and dirty flag of the checkout, or ``None`` values outside git."""
+    """Code SHA and dirty flag of the checkout this code runs from.
+
+    The checkout is where this file lives (``_SOURCE_ROOT``), never the
+    workspace: ``IWAC_WORK_DIR`` may lie inside an unrelated repository whose SHA
+    would then be archived as the code that produced a result. A wheel install,
+    or a virtualenv inside some other repository, is not a checkout of this
+    code either; ``checkout`` is then False and the SHA is null.
+    """
     import subprocess
 
     def run(*argv: str) -> Optional[str]:
         try:
             out = subprocess.run(
-                ["git", *argv], cwd=REPO_ROOT, capture_output=True, text=True,
+                ["git", *argv], cwd=_SOURCE_ROOT, capture_output=True, text=True,
                 timeout=10, check=True,
             )
         except (OSError, subprocess.SubprocessError):
             return None
         return out.stdout.strip()
 
-    sha = run("rev-parse", "HEAD")
+    top_level = run("rev-parse", "--show-toplevel")
+    if not top_level or Path(top_level).resolve() != _SOURCE_ROOT:
+        return {"sha": None, "dirty": None, "checkout": False}
     status = run("status", "--porcelain")
-    return {"sha": sha, "dirty": None if status is None else bool(status)}
+    return {"sha": run("rev-parse", "HEAD"),
+            "dirty": None if status is None else bool(status), "checkout": True}
 
 
 def _package_versions(names: List[str]) -> Dict[str, Optional[str]]:
@@ -390,14 +407,14 @@ def write_run_manifest(
         )
         if code_state["dirty"]:
             diff = subprocess.run(
-                ["git", "diff", "HEAD", "--binary"], cwd=REPO_ROOT,
+                ["git", "diff", "HEAD", "--binary"], cwd=_SOURCE_ROOT,
                 capture_output=True, timeout=30, check=True,
             )
             (staging / "tracked-code.patch").write_bytes(diff.stdout)
             # Names only: do not archive untracked credentials or private data.
             untracked = subprocess.run(
                 ["git", "ls-files", "--others", "--exclude-standard"],
-                cwd=REPO_ROOT, capture_output=True, text=True, timeout=10, check=True,
+                cwd=_SOURCE_ROOT, capture_output=True, text=True, timeout=10, check=True,
             ).stdout.splitlines()
             manifest["code"]["untracked_files_not_archived"] = untracked
         text = json.dumps(manifest, ensure_ascii=False, indent=2, default=str) + "\n"
@@ -441,28 +458,26 @@ def get_available_configs(
     token: Optional[str] = None,
     fallback: Optional[List[str]] = None,
 ) -> List[str]:
-    """Look up configs for ``repo_id`` from the HF Hub.
+    """The subsets a stage can process that ``repo_id`` actually holds.
 
-    Falls back to ``fallback`` (or a sensible default) if the lookup fails or
-    returns nothing — matches the behavior the post-processing scripts had
-    inline before extraction.
+    ``fallback`` lists the subsets the caller supports (default: the main text
+    subsets), in menu order. It is returned whole when the Hub cannot be read or
+    holds none of them.
     """
-    fallback = list(fallback) if fallback is not None else list(_DEFAULT_CONFIGS)
+    supported = list(fallback) if fallback is not None else list(_DEFAULT_CONFIGS)
     try:
-        info = dataset_info(repo_id, token=token)
-        names = getattr(info, "config_names", None)
-        if names:
-            return list(names)
-    except Exception:  # noqa: BLE001
-        pass
-    return fallback
+        held = get_repo_configs(repo_id, token=token)
+    except HubBaselineUnavailableError:
+        return supported
+    return [name for name in supported if name in held] or supported
 
 
 def choose_config(available: List[str], console: Optional[Console] = None) -> str:
     """Interactive picker for a dataset config name.
 
     Returns the single config silently when there's only one. Exits the
-    process on Ctrl-C.
+    process on Ctrl-C, and with status 2 when no answer can be read (a headless
+    run without ``--config``).
     """
     console = console or Console()
     if len(available) == 1:
@@ -484,6 +499,10 @@ def choose_config(available: List[str], console: Optional[Console] = None) -> st
                 show_choices=False,
             )
             return available[choice - 1]
+        except EOFError:
+            console.print("\n[red]✗[/red] No subset chosen and no terminal to ask on. "
+                          "Pass [bold]--config[/bold].")
+            sys.exit(2)
         except KeyboardInterrupt:
             console.print("\n[yellow]Operation cancelled.[/yellow]")
             sys.exit(0)
@@ -501,18 +520,15 @@ def resolve_config(
 
     ``cli_config`` (a ``--config`` flag) wins as-is when given — scripts that
     want strict CLI validation enforce it via argparse ``choices``. Otherwise
-    the config list is fetched dynamically from the Hub, filtered to
-    ``restrict_to`` (the subsets that make sense for the calling metric —
-    the restriction only drives the interactive menu), and the user picks
-    via :func:`choose_config`.
+    the menu holds the ``restrict_to`` subsets (those that make sense for the
+    calling metric) the Hub repository carries, and the user picks via
+    :func:`choose_config`.
     """
     console = console or Console()
     if cli_config:
         return cli_config
     with console.status("[bold green]Fetching available configurations...", spinner="dots"):
         available = get_available_configs(repo_id, token=token, fallback=restrict_to)
-    if restrict_to:
-        available = [c for c in available if c in restrict_to] or list(restrict_to)
     return choose_config(available, console=console)
 
 
@@ -796,17 +812,29 @@ def push_dataset(
     max_shard_size: str = "1GB",
     console: Optional[Console] = None,
     expected_revision: Optional[str] = None,
+    allow_unpinned: bool = False,
 ) -> bool:
     """Push ``ds`` to the Hub with a status spinner. Returns True on success.
 
     On failure, prints a Rich error panel (full traceback goes to the log)
     and returns False — callers decide what to do with caches, summaries, etc.
+
+    The write is checked against the revision the data was loaded from
+    (``expected_revision``, else the one :func:`load_hub_dataset` attached).
+    Without either the gateway cannot detect a lost update, so the push is
+    refused unless the caller passes ``allow_unpinned=True``.
     """
     console = console or Console()
     try:
         source_revision = expected_revision or getattr(
             ds, "_iwac_source_revision", None
         )
+        if source_revision is None and not allow_unpinned:
+            raise HubBaselineUnavailableError(
+                "The baseline revision of this dataset is unknown (it is lost by most "
+                "dataset transformations). Pass expected_revision, or allow_unpinned=True "
+                "to write without the lost-update check."
+            )
         with console.status("[bold green]Pushing dataset to Hub...", spinner="dots"):
             push_dataset_verified(
                 ds,
@@ -851,6 +879,120 @@ def print_dry_run_panel(
     console.print(Panel(body, title="Dry Run Complete", border_style="yellow"))
 
 
+@dataclass
+class StageOutcome:
+    """What a stage's ``compute`` returns to :func:`run_column_stage`.
+
+    ``dataset`` is what to push, or ``None`` when no cell would change.
+    ``note`` is added to the dry-run and success panels. ``cache_file`` is the
+    stage's resume cache: deleted once there is nothing left to resume, and
+    named in the error when a push fails.
+    """
+
+    dataset: Any
+    note: str = ""
+    cache_file: Optional[Path] = None
+
+
+def compared_outcome(before, after, columns: List[str], *, console: Console) -> StageOutcome:
+    """Outcome of a stage that rewrote ``columns``: push only if a cell changed."""
+    from iwac_common.enrichment import changed_row_count
+
+    changed = changed_row_count(before, after, columns)
+    console.print(f"[blue]→[/blue] Rows whose values or provenance change: [bold]{changed:,}[/bold]")
+    return StageOutcome(after if changed else None, note=f"Rows changed: {changed:,} of {len(after):,}")
+
+
+def run_column_stage(
+    args,
+    *,
+    console: Console,
+    subsets: List[str],
+    source_column: str,
+    outputs: List[str],
+    compute: Callable[[Any, str, str], StageOutcome],
+    commit_message: Callable[[str, str], str],
+    describe: Optional[Callable[[str, str], None]] = None,
+) -> int:
+    """The flow shared by the stages that fill columns from one source column.
+
+    Resolves token, subset and update mode; loads the pinned subset; asks
+    before ``all`` overwrites existing ``outputs``; calls
+    ``compute(ds, config_name, update_mode)``; then reports (``--dry-run``),
+    skips the push (nothing changed) or pushes against the loaded revision.
+    ``describe`` and ``commit_message`` receive ``(config_name, update_mode)``.
+    Returns the process exit code.
+    """
+    token = ensure_hf_token(console=console)
+    config_name = resolve_config(
+        args.repo, token=token, cli_config=args.config, restrict_to=subsets, console=console,
+    )
+    console.print(f"[green]→[/green] Subset: [bold]{config_name}[/bold]")
+    update_mode = resolve_update_mode(args, console=console)
+    console.print(f"[green]✓[/green] Update mode: [cyan]{update_mode}[/cyan]")
+    if describe is not None:
+        describe(config_name, update_mode)
+
+    ds = load_hub_dataset(args.repo, config_name, token=token, console=console)
+    source_revision = getattr(ds, "_iwac_source_revision", None)
+    if source_column not in ds.column_names:
+        console.print(f"[red]✗[/red] Source column '{source_column}' not found in this subset.")
+        console.print(f"[yellow]ℹ[/yellow] Available columns: {', '.join(ds.column_names)}")
+        return 1
+    labels = ", ".join(outputs)
+    existing = [column for column in outputs if column in ds.column_names]
+    if existing and not confirm_full_recompute(args, update_mode, ", ".join(existing)):
+        console.print("[yellow]ℹ[/yellow] Cancelled; existing values kept.")
+        return 0
+
+    outcome = compute(ds, config_name, update_mode)
+    if args.dry_run:
+        print_dry_run_panel(
+            repo_id=args.repo, config_name=config_name, n_rows=len(ds), console=console,
+            extra=f"[dim]{outcome.note}[/dim]" if outcome.note else None,
+        )
+        return 0
+    if outcome.dataset is None:
+        _discard_resume_cache(outcome.cache_file)
+        console.print("[green]✓[/green] Every value and its provenance are already current. "
+                      "Nothing to push.")
+        return 0
+    if not push_dataset(
+        outcome.dataset,
+        repo_id=args.repo,
+        config_name=config_name,
+        token=token,
+        max_shard_size=getattr(args, "max_shard_size", "1GB"),
+        commit_message=commit_message(config_name, update_mode),
+        console=console,
+        expected_revision=source_revision,
+    ):
+        if outcome.cache_file is not None:
+            console.print(f"[yellow]Computed values remain cached in {outcome.cache_file}; "
+                          "re-run to resume.[/yellow]")
+        return 1
+    _discard_resume_cache(outcome.cache_file)
+    console.print(Panel(
+        f"[green]✓[/green] {labels} written for [bold]{config_name}[/bold]\n"
+        f"[dim]{outcome.note + ' · ' if outcome.note else ''}Repository: {args.repo}\n"
+        "Remember: the public dataset only changes when "
+        "post-processing/publish_public.py is re-run.[/dim]",
+        title="[bold green]Done[/bold green]",
+        border_style="green",
+    ))
+    return 0
+
+
+def _discard_resume_cache(cache_file: Optional[Path]) -> None:
+    if cache_file is not None:
+        try:
+            from ._embedding_utils import delete_cache
+        except ImportError:  # run as a top-level module from the checkout
+            from _embedding_utils import delete_cache
+
+        delete_cache(cache_file)
+
+
 __all__ = [
     "load_environment",
     "SOURCE_CHOICES",
@@ -872,6 +1014,10 @@ __all__ = [
     "reorder_columns_after",
     "push_dataset",
     "print_dry_run_panel",
+    "confirm_full_recompute",
+    "StageOutcome",
+    "compared_outcome",
+    "run_column_stage",
     "REPO_ROOT",
     "PRIVATE_REPO_ID",
     "PUBLIC_REPO_ID",
