@@ -13,6 +13,7 @@ from huggingface_hub import CommitOperationAdd, DatasetCard
 
 import iwac_common.card_sync as card_sync
 import iwac_common.hub as hub
+import iwac_common.hub_lock as hub_lock
 
 
 @pytest.fixture
@@ -298,11 +299,11 @@ def test_local_lock_blocks_overlapping_writer(atomic_hub):
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows OpenProcess semantics")
 def test_windows_liveness_treats_access_denied_as_alive():
-    assert hub._process_alive(os.getpid())
+    assert hub_lock._process_alive(os.getpid())
     # The System process cannot be opened from an unelevated run (error 5);
     # that is a live process, not a dead one.
-    assert hub._process_alive(4)
-    assert not hub._process_alive(0x7FFFFFF0)  # no such process: error 87
+    assert hub_lock._process_alive(4)
+    assert not hub_lock._process_alive(0x7FFFFFF0)  # no such process: error 87
 
 
 def test_lock_release_retries_a_transient_permission_error(monkeypatch, tmp_path):
@@ -317,7 +318,7 @@ def test_lock_release_retries_a_transient_permission_error(monkeypatch, tmp_path
         return real_unlink(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "unlink", flaky)
-    hub._remove_lock_file(path, delay=0)
+    hub_lock._remove_lock_file(path, delay=0)
     assert len(calls) == 3 and not path.exists()
 
 
@@ -329,15 +330,15 @@ def test_lock_release_never_raises_after_the_write(monkeypatch, tmp_path, caplog
         raise PermissionError("held")
 
     monkeypatch.setattr(Path, "unlink", stuck)
-    hub._remove_lock_file(path, attempts=2, delay=0)
+    hub_lock._remove_lock_file(path, attempts=2, delay=0)
     assert "Could not remove the write lock" in caplog.text
 
 
 def test_stale_lock_from_dead_local_process_is_reclaimed(monkeypatch, atomic_hub):
     import hashlib
     import socket
-    monkeypatch.setattr(hub, "_process_alive", lambda pid: False)
-    root = hub._lock_root()
+    monkeypatch.setattr(hub_lock, "_process_alive", lambda pid: False)
+    root = hub_lock._lock_root()
     root.mkdir(parents=True, exist_ok=True)
     path = root / (hashlib.sha256(b"owner/repo").hexdigest()[:16] + ".lock")
     path.write_text(f"repo=owner/repo\npid=999999\nhost={socket.gethostname()}\nstarted=x\n", encoding="utf-8")
@@ -355,19 +356,19 @@ def test_reclaim_race_loser_restores_the_winners_fresh_lock(monkeypatch, atomic_
     import socket
 
     host = socket.gethostname()
-    root = hub._lock_root()
+    root = hub_lock._lock_root()
     root.mkdir(parents=True, exist_ok=True)
     path = root / (hashlib.sha256(b"owner/repo").hexdigest()[:16] + ".lock")
     dead = {"repo": "owner/repo", "pid": "999999", "host": host, "started": "x"}
     winner = f"repo=owner/repo\npid={os.getpid()}\nhost={host}\nstarted=fresh\n"
     path.write_text(winner, encoding="utf-8")  # the winner already reclaimed and holds the lock
 
-    real_owner = hub._lock_owner
+    real_owner = hub_lock._lock_owner
     reads = iter([dead])  # the loser's first read predates the winner's reclaim
-    monkeypatch.setattr(hub, "_lock_owner", lambda p: next(reads, None) or real_owner(p))
-    monkeypatch.setattr(hub, "_process_alive", lambda pid: pid != 999999)
+    monkeypatch.setattr(hub_lock, "_lock_owner", lambda p: next(reads, None) or real_owner(p))
+    monkeypatch.setattr(hub_lock, "_process_alive", lambda pid: pid != 999999)
 
-    assert hub._reclaim_if_dead(path, "owner/repo") is False
+    assert hub_lock._reclaim_if_dead(path, "owner/repo") is False
     assert path.read_text(encoding="utf-8") == winner
     assert list(root.glob("*.stale")) == []
 
@@ -384,26 +385,26 @@ def test_reclaim_race_with_occupied_slot_fails_closed(monkeypatch, atomic_hub):
     import socket
 
     host = socket.gethostname()
-    root = hub._lock_root()
+    root = hub_lock._lock_root()
     root.mkdir(parents=True, exist_ok=True)
     path = root / (hashlib.sha256(b"owner/repo").hexdigest()[:16] + ".lock")
     dead = {"repo": "owner/repo", "pid": "999999", "host": host, "started": "x"}
     path.write_text(f"repo=owner/repo\npid={os.getpid()}\nhost={host}\nstarted=fresh\n", encoding="utf-8")
-    monkeypatch.setattr(hub, "_lock_owner", lambda p: dead if p == path else {})
-    monkeypatch.setattr(hub, "_process_alive", lambda pid: pid != 999999)
+    monkeypatch.setattr(hub_lock, "_lock_owner", lambda p: dead if p == path else {})
+    monkeypatch.setattr(hub_lock, "_process_alive", lambda pid: pid != 999999)
 
     def occupied(src, dst):
         raise FileExistsError(dst)
 
     monkeypatch.setattr(hub.os, "link", occupied)
     with pytest.raises(hub.HubWriteLockedError, match="reclaim race"):
-        hub._reclaim_if_dead(path, "owner/repo")
+        hub_lock._reclaim_if_dead(path, "owner/repo")
 
 
 def test_stale_lock_from_another_host_is_not_reclaimed(monkeypatch, atomic_hub):
     import hashlib
-    monkeypatch.setattr(hub, "_process_alive", lambda pid: False)
-    root = hub._lock_root()
+    monkeypatch.setattr(hub_lock, "_process_alive", lambda pid: False)
+    root = hub_lock._lock_root()
     root.mkdir(parents=True, exist_ok=True)
     path = root / (hashlib.sha256(b"owner/repo").hexdigest()[:16] + ".lock")
     path.write_text("repo=owner/repo\npid=999999\nhost=elsewhere\n", encoding="utf-8")
@@ -445,9 +446,9 @@ def test_default_lock_directory_uses_workspace_not_installed_package(monkeypatch
     import iwac_common.paths as paths
     monkeypatch.delenv("IWAC_LOCK_DIR", raising=False)
     monkeypatch.setattr(paths, "workspace_root", lambda: tmp_path)
-    assert hub._lock_root() == tmp_path / ".iwac_locks"
+    assert hub_lock._lock_root() == tmp_path / ".iwac_locks"
     monkeypatch.setenv("IWAC_LOCK_DIR", str(tmp_path / "explicit"))
-    assert hub._lock_root() == tmp_path / "explicit"
+    assert hub_lock._lock_root() == tmp_path / "explicit"
 
 
 def test_worklist_lock_can_use_shared_state_directory(atomic_hub, tmp_path):

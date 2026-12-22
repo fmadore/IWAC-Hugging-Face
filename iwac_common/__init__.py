@@ -4,6 +4,7 @@ Modules:
     hub:           The single verified gateway for every Hub write, plus the
                    fail-closed baseline reads and the local repo write lock.
                    Nothing else in this repo may call ``push_to_hub``.
+    hub_lock:      The machine-local lock serializing writes to one repo.
     schema:        Canonical subset registry (names, Omeka resource-class ids,
                    content and embedding columns) and the dataframe contracts
                    checked before a push.
