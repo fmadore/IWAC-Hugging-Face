@@ -398,15 +398,23 @@ class OmekaApiClient:
                 return await resp.json()
         except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
             raise _sanitized_transport_error(exc, endpoint, self._secrets()) from None
+        except json.JSONDecodeError as exc:
+            # A 200 whose body was cut off: another attempt can succeed.
+            raise OmekaTransportError(
+                f"Invalid JSON from Omeka endpoint '{endpoint}': {exc.msg}"
+            ) from None
 
-    async def request(self, endpoint: str, params: Dict[str, Any]) -> Any:
+    def _cache_key(self, endpoint: str, params: Dict[str, Any]) -> str:
         # Host + identity are part of the cache namespace. Without them, a run
         # pointed at staging (or using a less privileged identity) can silently
         # reuse production/private response bodies from the same cache folder.
-        key = (
+        return (
             f"{self.cfg.API_URL}|{self.cfg.API_KEY_IDENTITY}|{endpoint}:"
             f"{json.dumps(params, sort_keys=True)}"
         )
+
+    async def request(self, endpoint: str, params: Dict[str, Any]) -> Any:
+        key = self._cache_key(endpoint, params)
         if self.cache:
             cached = await self.cache.get(key)
             if cached is not None:
@@ -419,7 +427,15 @@ class OmekaApiClient:
     async def fetch_items_page(
         self, rcid: int, page: int, per: int = 100
     ) -> List[Dict[str, Any]]:
-        return await self.request(
+        """One page of a class listing, always from the API.
+
+        Never cached on its own: pages are positions in a listing, so pages of
+        different ages do not add up to one. After a deletion, cached early
+        pages plus fresh later ones keep the deleted item, skip a live one and
+        still match the reported total. :meth:`fetch_items` caches the
+        complete, reconciled listing instead.
+        """
+        return await self._get(
             "items",
             {
                 "resource_class_id": rcid,
@@ -454,9 +470,12 @@ class OmekaApiClient:
         ``Omeka-S-Total-Results`` header, which also fixes the number of pages
         requested: a transient short-but-200 response would otherwise truncate
         the fetch silently — and a truncated fetch flowing into the Hub merge
-        deletes rows. A shortfall raises :class:`TruncatedFetchError`; note a
-        stale local cache (item added on Omeka within the cache TTL) triggers
-        the same signal — re-run with the cache disabled.
+        deletes rows. A shortfall raises :class:`TruncatedFetchError`.
+
+        The cache holds the whole reconciled listing as one entry, written
+        only after the count check, so an interrupted fetch leaves nothing
+        behind. A cached listing whose length no longer matches the reported
+        total is refetched.
         """
         per = 100
         try:
@@ -472,6 +491,21 @@ class OmekaApiClient:
                 f"Omeka returned no Omeka-S-Total-Results header for class {rcid}; "
                 "refusing an unreconciled upload."
             )
+
+        listing_key = self._cache_key("items-listing", {"resource_class_id": rcid})
+        if self.cache:
+            cached = await self.cache.get(listing_key)
+            if isinstance(cached, list):
+                if len(cached) == expected:
+                    self.console.print(
+                        f"[green]✓[/green] {len(cached)} items for class {rcid} "
+                        f"[dim](cached listing, up to {self.cfg.CACHE_HOURS}h old)[/dim]"
+                    )
+                    return cached
+                self.console.print(
+                    f"[yellow]ℹ[/yellow] Cached listing of class {rcid} holds {len(cached)} "
+                    f"items but Omeka now reports {expected}; fetching it again."
+                )
 
         first = await self.fetch_items_page(rcid, 1, per)
         items = list(first)
@@ -508,11 +542,12 @@ class OmekaApiClient:
         if len(items) != expected:
             raise TruncatedFetchError(
                 f"Fetched {len(items)} items for class {rcid} but the API "
-                f"reports {expected}. Either a page response was truncated "
-                f"mid-run, or the local cache is stale (items added on Omeka "
-                f"since it was written). Re-run — with --no-cache if it "
-                f"persists — instead of pushing a shrunken dataset."
+                f"reports {expected}. Either a page response was truncated, or "
+                f"items were added or deleted on Omeka during the fetch. "
+                f"Re-run instead of pushing a shrunken dataset."
             )
+        if self.cache:
+            await self.cache.set(listing_key, items)
 
         self.console.print(
             f"[green]✓[/green] {len(items)} items retrieved for class {rcid}"

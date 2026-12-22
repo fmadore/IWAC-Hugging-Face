@@ -464,3 +464,84 @@ class TestCredentialRedaction:
         out = redact_secrets(text, ["s3cr+t"])
         assert "abc" not in out and "s3cr" not in out
         assert "key_credential=***" in out and "page=1" in out
+
+
+class TestListingCache:
+    """The 24 h cache holds a class listing whole, never page by page."""
+
+    class _Api(OmekaApiClient):
+        def __init__(self, directory, ids, fail_from=None):
+            cfg = Config(API_URL="https://x.test/api", API_KEY_IDENTITY="i",
+                         API_KEY_CREDENTIAL="c", CACHE_DIR=str(directory))
+            super().__init__(cfg)
+            self.ids, self.fail_from, self.pages = list(ids), fail_from, []
+
+        async def fetch_total_results(self, rcid):
+            return len(self.ids)
+
+        async def _get(self, endpoint, params):
+            page = params["page"]
+            self.pages.append(page)
+            if self.fail_from and page >= self.fail_from:
+                raise TruncatedFetchError("simulated outage")
+            return [{"o:id": i} for i in self.ids[(page - 1) * 100: page * 100]]
+
+    def _fetch(self, api):
+        return [item["o:id"] for item in asyncio.run(api.fetch_items(36))]
+
+    def test_a_deletion_after_an_interrupted_fetch_does_not_swap_rows(self, tmp_path):
+        ids = list(range(1, 501))
+        with pytest.raises(TruncatedFetchError):
+            self._fetch(self._Api(tmp_path, ids, fail_from=4))
+        ids.remove(50)
+        # Page-level caching returned 499 rows here too: with 50, without 301.
+        assert self._fetch(self._Api(tmp_path, ids)) == ids
+
+    def test_a_complete_listing_is_reused(self, tmp_path):
+        self._fetch(self._Api(tmp_path, range(250)))
+        again = self._Api(tmp_path, range(250))
+        assert self._fetch(again) == list(range(250))
+        assert again.pages == []
+
+    def test_a_listing_that_no_longer_matches_the_total_is_refetched(self, tmp_path):
+        self._fetch(self._Api(tmp_path, range(250)))
+        assert self._fetch(self._Api(tmp_path, range(251))) == list(range(251))
+
+
+def test_a_cut_off_json_body_is_retried(monkeypatch):
+    from iwac_common import omeka_client as oc
+
+    class Response:
+        def __init__(self, error=None):
+            self.error = error
+
+        def raise_for_status(self):
+            pass
+
+        async def json(self):
+            if self.error:
+                raise self.error
+            return [{"o:id": 1}]
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    outcomes = [Response(json.JSONDecodeError("cut", "[{", 2)), Response()]
+
+    class Session:
+        def get(self, *args, **kwargs):
+            return outcomes.pop(0)
+
+    async def session():
+        return Session()
+
+    async def no_sleep(_):
+        pass
+
+    monkeypatch.setattr(oc.conn_manager, "get", session)
+    monkeypatch.setattr(oc.asyncio, "sleep", no_sleep)
+    client = OmekaApiClient(Config(), use_cache=False)
+    assert asyncio.run(client.fetch_items_page(36, 1)) == [{"o:id": 1}]
