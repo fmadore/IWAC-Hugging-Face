@@ -95,7 +95,7 @@ def test_all_mode_clears_removed_source(monkeypatch, tmp_path, module, source, c
     assert module.main() == 0
     assert pushed[0][column][0] is None
     assert pushed[0][f'{column}_input_hash'][0] is None
-    assert encoder.calls == 1  # only readiness probe, no inference on missing input
+    assert encoder.calls == 0  # nothing to embed: the encoder is never loaded
 
 
 def test_text_legacy_migration_then_matching_provenance_skips_inference(monkeypatch, tmp_path):
@@ -106,7 +106,7 @@ def test_text_legacy_migration_then_matching_provenance_skips_inference(monkeypa
     migrated = pushed[-1]
     pushed, encoder = configure_main(monkeypatch, text, migrated, tmp_path, ['--config', 'articles', '--update-mode', 'missing'])
     assert text.main() == 0
-    assert encoder.calls == 1
+    assert encoder.calls == 0
     assert pushed == []
 
 
@@ -124,7 +124,7 @@ def test_image_same_url_changed_bytes_refreshes(monkeypatch, tmp_path):
     ds = pushed[-1]
     pushed, encoder = configure_main(monkeypatch, images, ds, tmp_path, [])
     assert images.main() == 0
-    assert encoder.calls == 1
+    assert encoder.calls == 0
     pushed, encoder = configure_main(monkeypatch, images, ds, tmp_path, [])
     monkeypatch.setattr(images, 'download_image', lambda url: b'changed bytes')
     assert images.main() == 0

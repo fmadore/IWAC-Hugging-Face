@@ -18,6 +18,27 @@ import numpy as np
 import pyarrow as pa
 
 from _embedding_utils import is_empty_embedding
+from _gemma_encoder import document_text, runtime_versions
+
+# Largest relative distance at which two vectors count as the same. For unit
+# vectors it is a cosine of 1 - 1e-6: well above the float noise of another
+# batch composition or CPU, far below any change of text or model.
+SAME_VECTOR_TOLERANCE = 2e-6 ** 0.5
+
+
+def start_encoder(load, console):
+    """The encoder ``load()`` returns, checked with one probe text; ``None``
+    (reported) when it cannot be loaded or gives invalid output."""
+    try:
+        encoder = load()
+        encoder.encode([document_text("test")])
+        versions = runtime_versions()
+    except Exception as exc:  # noqa: BLE001
+        console.print(f"[red]✗[/red] Failed to load the encoder: {exc}")
+        return None
+    console.print(f"[green]✓[/green] Encoder ready on {', '.join(encoder.providers)} "
+                  f"(onnxruntime {versions['onnxruntime']}, tokenizers {versions['tokenizers']})")
+    return encoder
 
 
 def _as_chunked(values) -> pa.ChunkedArray:
@@ -78,12 +99,17 @@ def set_embedding_column(ds, column: str, all_embeddings: List[Any]):
 
 
 def same_vector(old: Any, new: Any) -> bool:
-    """Whether two embedding cells hold the same vector, bit for bit (both
-    empty counts as the same). Exact, like the Arrow comparison that decides
-    whether a stage pushes at all."""
+    """Whether two embedding cells hold the same vector up to float noise
+    (:data:`SAME_VECTOR_TOLERANCE`); both empty counts as the same.
+
+    A recomputation on another machine or batch size differs in the last bits.
+    Direction and length are both compared: vectors written before the pooled
+    mean was normalized have another norm and are not the same."""
     if is_empty_embedding(old) or is_empty_embedding(new):
         return is_empty_embedding(old) and is_empty_embedding(new)
-    return np.array_equal(np.asarray(old, dtype=np.float32), np.asarray(new, dtype=np.float32))
+    old, new = np.asarray(old, dtype=np.float32), np.asarray(new, dtype=np.float32)
+    return old.shape == new.shape and bool(
+        np.linalg.norm(old - new) <= SAME_VECTOR_TOLERANCE * np.linalg.norm(new))
 
 
 def changed_columns(before, after, columns: Sequence[str]) -> List[str]:
@@ -100,6 +126,7 @@ def changed_columns(before, after, columns: Sequence[str]) -> List[str]:
 
 
 __all__ = [
+    "start_encoder",
     "column_vectors",
     "build_embedding_array",
     "set_embedding_column",
