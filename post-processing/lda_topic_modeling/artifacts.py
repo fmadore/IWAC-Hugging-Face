@@ -206,7 +206,11 @@ def resolve_bundle(path: Path) -> tuple[Path, str]:
         )
     }
     if not files:
-        raise FileNotFoundError(f"No LDA artifacts in {path}")
+        raise FileNotFoundError(
+            f"No LDA artifacts in {path}. The fitted models are stored in the private Hub "
+            "repository fmadore/iwac-lda-models; download them as described in "
+            'docs/lda-model-bundles.md, "Where the models are stored"'
+        )
     return path, f"lda-legacy-sha256:{_identity(files)}"
 
 
