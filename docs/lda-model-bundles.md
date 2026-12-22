@@ -10,8 +10,8 @@ of topics does not preserve topic meanings after a refit.
 
 Prediction restores the saved stopwords, post-phrase exclusions, custom
 collocations, language, chunking and labels. Incompatible explicit language,
-chunking, stopword or label overrides are rejected. Changing these settings
-requires a new fit. Missing language is excluded unless
+chunking, stopword or label overrides (`--topic-label-words` included) are
+rejected, as is `--max-documents`. Changing these settings requires a new fit. Missing language is excluded unless
 `--include-unknown-language` is supplied deliberately.
 
 Existing model directories remain usable through an explicit
@@ -22,6 +22,43 @@ identifies the available bytes plus effective reconstructed preprocessing,
 not a fully recovered historical instrument. Changed reconstructed settings
 produce a new legacy identity.
 Refitting is the route to a complete frozen bundle.
+
+## One model root per subset and language
+
+Without `--model-path`, a run uses the model root its preset names in
+`CONFIG_PRESETS`. A subset without a preset, or a language the preset does not
+cover (`publications` in English, say), has no default root: `--model-path` is
+required.
+
+A bundle records the subset and language it was trained on (`extra.config_name`,
+`extra.language`), and these must match the run:
+
+- **prediction** refuses a bundle trained on another subset or language. There is
+  no override: a per-language model is selected with `--language`. (Prevalence
+  can apply a foreign model with `--allow-cross-corpus-model`, because it writes
+  no dataset column.)
+- **a fit** refuses a model root whose current bundle belongs to another subset or
+  language, since moving `current.json` would replace that model.
+
+Models that predate this record: prediction accepts one only with
+`--allow-legacy-preprocessing`, and a mismatch in whatever it does record is
+still refused. A fit into such a root is allowed with a warning, because
+refitting is the way to upgrade it. The fit does not verify the hashes of the
+bundle it replaces, so a damaged bundle cannot block its own replacement.
+
+## Trial fits
+
+`--no-push` fits, predicts and exports without writing to the Hub;
+`--max-documents N` (fit only) trains on the first N documents and implies
+`--no-push`. Either makes the fit a **trial**: its bundle, `current.json`,
+predictions and sweeps go under `<model root>/trials/`, so the published model
+stays the current one, and `training_parameters.json` and the run manifest record
+`trial` with its reason. Predicting with a trial bundle needs `--no-push` too. To
+publish a `--no-push` fit, run it again without the flag: the same data and seed
+give the same topics.
+
+`--mode predict --no-push` with a published bundle exports its distributions and
+`topics.csv` as usual and pushes nothing.
 
 ## Source-document units
 
@@ -62,7 +99,11 @@ Jaccard of top words) and, with `--holdout`, the held-out bound.
 phrases, vocabulary or model parameters. Holdout texts are transformed by the
 training-only phrase models and dictionary. Chunking follows this split, so
 one source cannot leak through different chunks. Exact duplicate texts remain
-together; `--holdout-group-column <column>` additionally keeps known reprint or
+together. The boilerplate list is also learned from the training side only; the
+sweep report records the preprocessing it evaluated, and the production fit
+learns its own from all eligible documents. The passage-gate vocabulary comes
+from another subset and is the same for both.
+`--holdout-group-column <column>` additionally keeps known reprint or
 source groups together. Its default is `o:id`. The fraction applies to grouped
 units; actual held-out document counts and IDs are recorded in the sweep
 report (and in the bundle when `--select-k-from-sweep` fits a model).
@@ -73,6 +114,12 @@ so it is an optimistic, report-only number, not a document-completion
 estimate. A production fit trained on the full eligible corpus is not a
 held-out test. A pinned-topic fit with no sweep does not perform held-out
 evaluation, and records that fact.
+
+Fits and sweeps train with `eval_every=None`: gensim's periodic perplexity
+estimate was only logged, and took most of the training time (23 s against 7 s
+on 700 long texts). It drew from the training random state, so a refit of the
+same data does not reproduce the topics of a bundle fitted before the change.
+Saved bundles predict as before.
 
 ## Labels
 
@@ -102,6 +149,15 @@ topic columns but keeps `lda_model_name`, like a row below the evidence floor,
 and carries no theta (the export metadata lists `excluded_document_ids`).
 `iwac-analyze topics` leaves the same rows out and counts them
 (`docs_excluded_by_registry`).
+
+Fit, prediction and prevalence take their excluded rows from one function,
+`gates.row_exclusions`, which also applies the language guard (below). The two
+rules are never merged in a record: bundles and run manifests carry
+`topic_model_exclusions` and `language_guard_exclusions`, export metadata carries
+`excluded_document_ids` and `language_guard_document_ids`, the commit message
+counts "reviewed exclusion(s)" and "language-guard row(s)" separately, and
+prevalence reports `docs_excluded_by_language_guard`. A row both rules would
+exclude counts as a reviewed exclusion.
 
 The list is deliberately not part of the frozen preprocessing: it selects rows
 rather than transforming text, so existing bundles keep their identity and
@@ -133,8 +189,8 @@ Code: `post-processing/lda_topic_modeling/gates.py`.
 | Gate | Subset | Kind | What it does |
 |---|---|---|---|
 | `boilerplate` | publications | text, frozen | Token 6-grams of `lemma_nostop` present in at least 30 % of the issues of one title (titles with 10+ issues) are detected on the training texts and removed subset-wide before tokenisation: mastheads, impressums, rubric headers, fixed epigraphs (#62). The frozen list is in the bundle's preprocessing, by title. |
-| `passage_gate` | publications | text, frozen | 500-token passages whose share of tokens outside a reference vocabulary exceeds `max_oov_share` (0.20) are dropped: damaged OCR and tabular name lists (#62). The vocabulary (lemma types of 5+ French press articles), its source revision and the threshold are frozen. A short tail is judged with the passage before it. French press vocabulary only: not configured for other languages or subsets. |
-| `language_guard` | references | rows, per run | A row whose `lemma_text` function words read as another language than its catalogued `language` is neither trained on nor assigned a topic; it keeps `lda_model_name` like an excluded row and is logged so the language can be corrected in Omeka (#63). Recorded as `language_guard_exclusions`. |
+| `passage_gate` | publications | text, frozen | 500-token passages whose share of tokens outside a reference vocabulary exceeds `max_oov_share` (0.20) are dropped: damaged OCR and tabular name lists (#62). The vocabulary (lemma types of 5+ French press articles), its source revision and the threshold are frozen. A short tail is judged with the passage before it. French press vocabulary only: a model of another language skips the gate with a warning. The fit stops when the vocabulary rests on fewer than 5,000 documents or 10,000 lemma types (the public press alone gives 7,494 and 14,845), which means `articles` lemmas are missing or being recomputed. |
+| `language_guard` | references | rows, per run | A row whose `lemma_text` function words read as another language than its catalogued `language` is neither trained on nor assigned a topic; it keeps `lda_model_name` like an excluded row, is left out of prevalence, and is logged so the language can be corrected in Omeka (#63). Recorded as `language_guard_exclusions`. |
 | `edition_dedup` | references | rows, training only | A document whose distinct 5-grams are at least half covered verbatim by documents already kept (shortest first) is left out of training: the second edition of a study, an edited volume whose chapters are present. Prediction still assigns it. Recorded as `edition_duplicates` (`{dropped: [covering ids]}`) (#63). |
 
 The training parameters also record `text_gate_training_stats` (boilerplate
@@ -291,7 +347,8 @@ an explicitly conditional test requiring independent annual observations;
 neither its p-values nor BH adjustment correct temporal dependence or changing
 collection coverage. Within-year bands resample documents by default. Use
 `--bootstrap-unit newspaper` to resample whole outlet clusters where outlet
-metadata is complete; fewer than two outlets yield undefined bands. Both
+metadata is complete; years with fewer than 10 outlets
+(`MIN_BOOTSTRAP_CLUSTERS`) get undefined bands. Both
 choices condition on the fitted model and exclude collection-selection, OCR and
 model-estimation uncertainty. Frequency tables describe eligible documents in
 the collection, not all press coverage or public opinion.
