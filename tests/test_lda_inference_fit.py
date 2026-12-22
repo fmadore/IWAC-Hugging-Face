@@ -30,12 +30,12 @@ def test_chunk_weights_count_only_in_vocabulary_tokens():
     model = TwoTopicModel(dictionary)
     # Chunk 1: four known tokens. Chunk 2: one known token among OCR noise.
     tokens = ["a"] * 4 + ["b", "zq", "xw", "vy"]
-    legacy = modeling._infer_distribution(model, dictionary, tokens, 4)
-    weighted = modeling._infer_distribution(model, dictionary, tokens, 4, "in_vocabulary_tokens")
+    legacy = modeling.infer_distribution(model, dictionary, tokens, 4)
+    weighted = modeling.infer_distribution(model, dictionary, tokens, 4, "in_vocabulary_tokens")
     assert legacy.tolist() == pytest.approx([0.5, 0.5])
     assert weighted.tolist() == pytest.approx([0.8, 0.2])
     with pytest.raises(ValueError):
-        modeling._infer_distribution(model, dictionary, tokens, 4, "bytes")
+        modeling.infer_distribution(model, dictionary, tokens, 4, "bytes")
 
 
 def test_chunk_weighting_is_part_of_new_fits_only():
@@ -79,12 +79,13 @@ def test_failed_fit_removes_its_staging_directory(monkeypatch, tmp_path):
     monkeypatch.setattr(ltm, "create_lda_model", lambda *a, **k: SimpleNamespace(num_topics=1))
     monkeypatch.setattr(ltm, "get_topic_label", lambda *a, **k: "imam")
     monkeypatch.setattr(ltm, "save_lda_model", boom)
-    settings = SimpleNamespace(model_root=tmp_path, lambda_relevance=None, num_topics=1)
-    args = SimpleNamespace(no_below=1, no_above=1.0, topic_label_words=3, passes=1,
+    settings = SimpleNamespace(model_root=tmp_path, lambda_relevance=None, num_topics=1,
+                               topic_label_words=3)
+    args = SimpleNamespace(no_below=1, no_above=1.0, passes=1,
                            iterations=1, chunksize=1, workers=None)
     with pytest.raises(RuntimeError, match="disk full"):
         ltm.fit_and_publish(args, settings, SimpleNamespace(texts=["imam"], groups=["1"]),
-                            frozen_preprocessing(set(), "Français", None), set(), None, None,
+                            frozen_preprocessing(set(), "Français", None), None, None,
                             SimpleNamespace(info=lambda *a: None))
     assert not any(p.name.startswith(".fit-") for p in tmp_path.iterdir())
 

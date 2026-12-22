@@ -632,6 +632,9 @@ DEFAULT_SWEEP_ITERATIONS = 200
 # (lda_topic_topk): "id:prob|id:prob|..." sorted by descending probability.
 DEFAULT_TOPIC_TOPK = 3
 
+# Words per topic label.
+DEFAULT_TOPIC_LABEL_WORDS = 6
+
 # LDAvis-style relevance weighting for topic LABELS (Sievert & Shirley 2014):
 #   relevance(w, k) = λ·log p(w|k) + (1−λ)·log(p(w|k) / p(w))
 # λ=1.0 reproduces pure top-probability ranking; λ=0.6 (the LDAvis-recommended
@@ -739,6 +742,34 @@ CONFIG_PRESETS: dict[str, dict] = {
         },
     },
 }
+
+
+# Fewest reference documents and lemma types the passage gate accepts. The
+# public press alone gives 7,494 documents and 14,845 types; far below that,
+# ``lemma_nostop`` is being recomputed and the gate would drop good passages.
+MIN_GATE_REFERENCE_DOCUMENTS = 5000
+MIN_GATE_REFERENCE_TYPES = 10000
+
+
+def has_preset(config_name: str, language: str | None = None) -> bool:
+    """Whether a reviewed preset exists for this subset and model language."""
+    preset = CONFIG_PRESETS.get(config_name)
+    return preset is not None and (
+        language in (None, preset["language"]) or language in preset.get("language_overrides", {}))
+
+
+def preset_model_path(config_name: str, language: str | None = None) -> str:
+    """The preset's model root; an error for a subset or language without one.
+
+    There is no shared fallback root: one would let a fit on another subset
+    move the press model's ``current.json``.
+    """
+    if not has_preset(config_name, language):
+        raise SystemExit(
+            f"No LDA preset for config={config_name!r}, language={language!r}; "
+            "pass --model-path to name that model's own directory."
+        )
+    return resolve_preset(config_name, language)[1]["model_path"]
 
 
 def resolve_preset(config_name: str, language: str | None = None) -> tuple[str, dict]:

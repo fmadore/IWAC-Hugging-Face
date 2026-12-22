@@ -7,9 +7,12 @@ on a fragment survives. Get the order backwards and you either keep
 "scanned_camscanner_organisation_pionnier" or lose "al_azhar".
 """
 
+import pytest
+
 from lda_topic_modeling.constants import (
     ARTIFACT_LABEL_STOPWORDS,
     CONFIG_PRESETS,
+    preset_model_path,
     resolve_preset,
     DOMAIN_STOPWORDS,
     FRAGMENT_STOPWORDS,
@@ -191,6 +194,13 @@ class TestConfigPresets:
     def test_articles_k_does_not_ride_on_the_global_default(self):
         assert CONFIG_PRESETS["articles"]["num_topics"] == 30
 
+    def test_only_a_preset_supplies_a_model_path(self):
+        assert preset_model_path("references", "Anglais") == "lda_model_references_en"
+        assert preset_model_path("publications", "Français") == "lda_model_publications"
+        for config, language in (("documents", None), ("publications", "Anglais"), ("references", "Arabe")):
+            with pytest.raises(SystemExit, match="--model-path"):
+                preset_model_path(config, language)
+
     def test_overrides_do_not_mutate_the_base_preset(self):
         self._resolve("references", "Anglais")
         assert CONFIG_PRESETS["references"]["model_path"] == "lda_model_references"
@@ -211,7 +221,7 @@ class TestTopicTableAndVersion:
         dictionary = Dictionary(docs)
         corpus = [dictionary.doc2bow(d) for d in docs]
         model = LdaModel(corpus, id2word=dictionary, num_topics=2, random_state=42, passes=2)
-        path = export_topic_table(model, tmp_path, model_name="lda_model_toy",
+        path = export_topic_table(model, tmp_path, model_name="lda_model_toy", labels={0: "a", 1: "b"},
                                   counts={0: 3, 1: 1}, top_words=3)
         rows = list(csv.DictReader(path.open(encoding="utf-8")))
         assert [r["lda_topic_id"] for r in rows] == ["0", "1"]
