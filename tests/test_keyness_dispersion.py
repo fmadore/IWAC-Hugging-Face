@@ -136,3 +136,64 @@ def test_keyness_run_exports_dispersion_and_manifest(monkeypatch, tmp_path):
     # The authority file is read at the analysed subset's revision.
     assert loads == [("articles", "abc"), ("index", "abc")]
     assert np.isclose(summary["keyness"]["dispersion"]["min_docs"], 2)
+
+
+def test_reported_tokens_survive_the_multiple_comparison_correction():
+    """Five tokens are tested per slice; ``x`` is significant alone, not among five."""
+    slices = {"A": Counter({"x": 30, "y": 200, "n1": 1000, "n2": 1000, "n3": 1000}),
+              "B": Counter({"x": 15, "y": 50, "n1": 1000, "n2": 1000, "n3": 1000})}
+    g2 = kb.dunning_g2(30, 15, 3230, 3065)
+    p = math.erfc(math.sqrt(g2 / 2))  # chi-square tail, df = 1
+    assert 0.01 < p < 0.05 < p * 5 / 2  # BH: second smallest of five p-values
+    frame = kb.keyness_for_slices(slices, 25, 10)
+    benefited = frame[frame["slice"].eq("A")].set_index("token")
+    assert benefited.index.tolist() == ["y"]
+    assert benefited.loc["y", "q_value"] == pytest.approx(5 * benefited.loc["y", "p_value"])
+    assert frame.attrs["tested_tokens"] == {"A": 5, "B": 5}
+
+
+def test_a_partly_linked_newspaper_is_one_outlet():
+    from iwac_pipeline.analyses._research import outlet_keys
+    df = pd.DataFrame({"newspaper": ["Le Sahel", "Le Sahel", "Le Sahel", "Al-Islam", "Al-Islam", "Al-Islam", None],
+                       "country": ["Niger", "Niger", "Togo", "Bénin", "Bénin", "Bénin", "Bénin"],
+                       "newspaper_ids": [9.0, None, None, "1", "2", None, None]})
+    # Same title and country: the known ID. Another country, or two known IDs: the scoped title.
+    assert outlet_keys(df).tolist() == ["9", "9", "Togo|Le Sahel", "1", "2", "Bénin|Al-Islam", None]
+    assert outlet_keys(df, scope_titles=False).tolist()[2] == "Le Sahel"
+    rows = df.iloc[:2].assign(year=2000, lemma_nostop="mosquée")
+    assert kb.slice_counts(rows, set())[2]["country"]["Niger"]["mosquée"] == 1
+
+
+def _niger_and_togo():
+    niger = [{"country": "Niger", "newspaper_ids": "9", "lemma_nostop": "mosquée tabaski"}] * 40
+    togo = [{"country": "Togo", "newspaper_ids": str(i % 3), "lemma_nostop": "marché école"} for i in range(80)]
+    masked = [{"country": "Bénin", "newspaper_ids": "20", "lemma_nostop": ""}] * 5
+    frame = pd.DataFrame(niger + togo + masked).assign(pub_date="2000", language="Français", subject_ids=None)
+    return frame.assign(**{"o:id": [str(i) for i in range(len(frame))]})
+
+
+def test_single_outlet_slice_is_reported_not_silently_dropped(monkeypatch, tmp_path, capsys):
+    index = pd.DataFrame({"o:id": ["10"], "Titre": ["Islam"]})
+    monkeypatch.setattr(kb, "load_subset_dataframe",
+                        lambda repo, config, **k: index.copy() if config == "index" else _niger_and_togo())
+    calls = {}
+    monkeypatch.setattr(kb, "write_run_manifest", lambda *a, **k: calls.update(k))
+    argv = ["keyness_bursts.py", "--source", "csv", "--output-dir", str(tmp_path)]
+    monkeypatch.setattr("sys.argv", argv)
+    kb.main()
+    assert set(pd.read_csv(tmp_path / "keyness_country.csv")["slice"]) == {"Togo"}  # the filter still holds
+    keyness = json.loads((tmp_path / "keyness_bursts_summary.json").read_text(encoding="utf-8"))["keyness"]
+    niger = keyness["slices"]["country"]["Niger"]
+    assert {k: niger[k] for k in ("eligible_articles", "outlets", "tested_tokens")} == {
+        "eligible_articles": 40, "outlets": 1, "tested_tokens": 0}
+    assert keyness["slices"]["country"]["Togo"] == {"dated_articles": 80, "eligible_articles": 80, "outlets": 3,
+                                                    "tested_tokens": 2, "reported_tokens": 2}
+    assert keyness["slices"]["country"]["Bénin"]["eligible_articles"] == 0  # no text: still listed
+    niger_warning = next(w for w in keyness["warnings"] if w.startswith("Niger"))
+    assert "--min-outlets 1" in niger_warning and "not the country's" in niger_warning
+    assert calls["inputs"]["keyness_slices"] == keyness["slices"]
+    out = capsys.readouterr().out
+    assert "Slices without keyness" in out and "Niger" in out
+    monkeypatch.setattr("sys.argv", [*argv, "--min-outlets", "1"])
+    kb.main()
+    assert set(pd.read_csv(tmp_path / "keyness_country.csv")["slice"]) == {"Niger", "Togo"}

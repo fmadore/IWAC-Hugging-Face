@@ -95,6 +95,18 @@ class TestKleinbergBursts:
         assert bursts[0]["mentions_in_burst"] == 85
         assert bursts[0]["weight"] > 0
 
+    def test_entry_cost_and_weight_match_hand_computed_values(self):
+        # 100 docs a year for T=10 years; entering a burst costs ln(10) = 2.303.
+        years, d = np.arange(2000, 2010), np.full(10, 100)
+        # 20 of 100 in 2009: p0 = 110/1000, p1 = 2*p0. The burst state saves
+        # 20*ln(0.22/0.11) + 80*ln(0.78/0.89) = 13.863 - 10.555 = 3.308 > 2.303.
+        assert kb.kleinberg_bursts(np.array([10] * 9 + [20]), d, years) == [
+            {"start": 2009, "end": 2009, "weight": 3.31, "mentions_in_burst": 20}]
+        # 17 of 100: 17*ln(2) + 83*ln(0.786/0.893) = 11.784 - 10.594 = 1.19 < 2.303.
+        weak = np.array([10] * 9 + [17])
+        assert kb.kleinberg_bursts(weak, d, years) == []
+        assert kb.kleinberg_bursts(weak, d, years, gamma=0)[0]["weight"] == 1.19
+
     def test_degenerate_inputs(self):
         years = np.array([2000])
         assert kb.kleinberg_bursts(np.array([1]), np.array([10]), years) == []
@@ -179,6 +191,13 @@ class TestMannKendall:
         s, z, p = _stats.mann_kendall([5.0] * 10)
         assert s == 0 and np.isnan(z) and np.isnan(p)
 
+    def test_ties_reduce_the_variance(self):
+        # S = 10 pairs - 2 tied = 8; var = (5*4*15 - 2*(2*1*9)) / 18 = 264/18.
+        s, z, p = _stats.mann_kendall([1, 1, 2, 2, 3])
+        assert s == 8
+        assert z == pytest.approx(7 / math.sqrt(264 / 18))
+        assert p == pytest.approx(0.06758, abs=1e-4)
+
     def test_too_short_is_undefined(self):
         assert all(np.isnan(v) for v in _stats.mann_kendall([1, 2, 3]))
 
@@ -255,3 +274,15 @@ class TestBurstsWithCalendarGap:
         assert isinstance(bursts, list)
         # the 2006-2007 spike should surface
         assert any(b["start"] <= 2007 <= b["end"] for b in bursts)
+
+    @pytest.mark.parametrize("r, d, expected", [
+        # Nothing published 2003-2005, spike in 2006-2007: not a burst since 2003.
+        ([2, 2, 2, 0, 0, 0, 60, 60, 2, 2], [100, 100, 100, 0, 0, 0, 100, 100, 100, 100], (2006, 2007)),
+        # The mirror case: the gap after the spike is not part of it either.
+        ([2, 2, 60, 60, 0, 0, 0, 2, 2, 2], [100, 100, 100, 100, 0, 0, 0, 100, 100, 100], (2002, 2003)),
+        # A gap inside a burst is spanned.
+        ([2, 2, 2, 60, 0, 60, 2, 2, 2, 2], [100, 100, 100, 100, 0, 100, 100, 100, 100, 100], (2003, 2005)),
+    ])
+    def test_burst_never_starts_or_ends_in_an_empty_year(self, r, d, expected):
+        bursts = kb.kleinberg_bursts(np.array(r), np.array(d), np.arange(2000, 2010))
+        assert [(b["start"], b["end"]) for b in bursts] == [expected]
