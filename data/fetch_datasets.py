@@ -10,7 +10,6 @@ several times smaller than the CSV export — the articles CSV alone was 388 MB.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import sys
@@ -47,7 +46,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from iwac_common.hub import get_repo_revision, resolve_hf_token  # noqa: E402
-from iwac_common.paths import workspace_root  # noqa: E402
+from iwac_common.paths import sha256_file, workspace_root  # noqa: E402
 from iwac_common.schema import ALL_CONFIGS, dataset_to_pandas  # noqa: E402
 from iwac_common.settings import (  # noqa: E402
     get_private_repo_id,
@@ -82,14 +81,6 @@ def choose_dataset(cli_choice: str | None = None) -> tuple[str, str]:
         selected = Prompt.ask("Choose dataset", choices=["1", "2"], default="1")
         choice = "private" if selected == "1" else "public"
     return (public_repo, "public") if choice == "public" else (private_repo, "private")
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def _json_safe(value):
@@ -176,7 +167,7 @@ def main(
                         "format": fmt,
                         "rows": rows,
                         "columns": columns,
-                        "sha256": _sha256(path),
+                        "sha256": sha256_file(path),
                     })
                     progress.update(task, advance=1)
 

@@ -9,9 +9,10 @@ import pandas as pd
 import pytest
 from datasets import Dataset
 
+from iwac_common.paths import sha256_file
 from iwac_pipeline.processing.lda_topic_modeling import gates, lda_topic_modeling as cli
 from iwac_pipeline.processing.lda_topic_modeling.artifacts import (
-    digest_file, frozen_preprocessing, load_preprocessing, prediction_tokenizer_kwargs,
+    frozen_preprocessing, load_preprocessing, prediction_tokenizer_kwargs,
     publish_bundle, resolve_bundle, split_document_indices,
     effective_model_identity,
 )
@@ -134,7 +135,7 @@ def test_fit_predict_orchestration_freezes_identity_and_preprocessing(fitted_mod
     assert "worship" in settings["stopwords"]
     assert params["extra"]["source_revision"] == "test-source-revision"
     assert set(state["dataset"]["lda_model_name"]) == {model_id}
-    original = {p.name: digest_file(p) for p in directory.iterdir() if p.is_file()}
+    original = {p.name: sha256_file(p) for p in directory.iterdir() if p.is_file()}
     first_topics = state["dataset"]["lda_topic_id"]
     # Prediction needs no extra stopword file and cannot change the frozen bundle.
     monkeypatch.setattr(sys, "argv", [
@@ -143,7 +144,7 @@ def test_fit_predict_orchestration_freezes_identity_and_preprocessing(fitted_mod
     ])
     assert cli.main() == 0
     assert state["dataset"]["lda_topic_id"] == first_topics
-    assert original == {p.name: digest_file(p) for p in directory.iterdir() if p.is_file()}
+    assert original == {p.name: sha256_file(p) for p in directory.iterdir() if p.is_file()}
     assert len(list((model_root / "predictions").glob("*/doc_topics.parquet"))) == 2
     model, dictionary, phraser = load_lda_model(model_root)
     assert model.num_topics == 2
@@ -502,7 +503,7 @@ def test_existing_bundle_predicts_with_registry_rows_nulled(fitted_model, monkey
     directory, model_id = resolve_bundle(model_root)
     _, params = load_preprocessing(directory)
     assert "0" in params["extra"]["training_document_ids"]  # trained before the exclusion
-    original = {p.name: digest_file(p) for p in directory.iterdir() if p.is_file()}
+    original = {p.name: sha256_file(p) for p in directory.iterdir() if p.is_file()}
     before = list(state["dataset"]["lda_topic_id"])
     _exclude(monkeypatch, ["0", "absent-id"])
     monkeypatch.setattr(sys, "argv", [
@@ -513,7 +514,7 @@ def test_existing_bundle_predicts_with_registry_rows_nulled(fitted_model, monkey
     result = state["dataset"]
     assert result["lda_topic_id"][0] is None and result["lda_model_name"][0] == model_id
     assert list(result["lda_topic_id"][1:]) == before[1:]
-    assert original == {p.name: digest_file(p) for p in directory.iterdir() if p.is_file()}
+    assert original == {p.name: sha256_file(p) for p in directory.iterdir() if p.is_file()}
 
 
 def test_predict_batch_exclusions_require_ids(fitted_model):

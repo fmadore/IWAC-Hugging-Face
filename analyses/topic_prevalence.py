@@ -87,7 +87,7 @@ import pandas as pd
 try:
     from iwac_pipeline.analyses._research import (
         OUTPUT_DIR, add_input_args, apply_ids_filter, date_exclusions, in_window, load_input,
-        load_subset_dataframe, point_years, save_reports, sha256, write_run_manifest,
+        load_subset_dataframe, point_years, save_reports, write_run_manifest,
     )
     from iwac_pipeline.analyses._stats import (
         MIN_BOOTSTRAP_CLUSTERS, bh_adjust, bootstrap_mean_ci, excluded_language_counts,
@@ -108,7 +108,7 @@ except ModuleNotFoundError as exc:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from _research import (  # noqa: E402
         OUTPUT_DIR, add_input_args, apply_ids_filter, date_exclusions, in_window, load_input,
-        load_subset_dataframe, point_years, save_reports, sha256, write_run_manifest,
+        load_subset_dataframe, point_years, save_reports, write_run_manifest,
     )
     from _stats import (  # noqa: E402
         MIN_BOOTSTRAP_CLUSTERS, bh_adjust, bootstrap_mean_ci, excluded_language_counts,
@@ -124,7 +124,7 @@ except ModuleNotFoundError as exc:
     )
     from lda_topic_modeling.frozen import FrozenModel  # noqa: E402
     from lda_topic_modeling.gates import row_exclusions  # noqa: E402
-from iwac_common.paths import workspace_root  # noqa: E402
+from iwac_common.paths import sha256_file, workspace_root  # noqa: E402
 
 from rich import box  # noqa: E402
 from rich.console import Console  # noqa: E402
@@ -143,7 +143,7 @@ def load_theta_export(path, model_id, repo_id, config, current_rows, n_topics, p
     metadata = json.loads(path.with_name("doc_topics.metadata.json").read_text(encoding="utf-8"))
     if (metadata.get("model_id"), metadata.get("repo_id"), metadata.get("config_name")) != (model_id, repo_id, config):
         raise ValueError("Theta export belongs to a different model or dataset")
-    if metadata.get("sha256") != sha256(path):
+    if metadata.get("sha256") != sha256_file(path):
         raise ValueError("Theta export checksum mismatch")
     if metadata.get("preprocessing_sha256") != preprocessing_fingerprint(preprocessing):
         raise ValueError("Theta export preprocessing changed or is unrecorded")
@@ -627,7 +627,7 @@ def main() -> None:
                      "model_dir": str(model.model_dir), "model_id": model.model_id,
                      "model_training_match": training,
                      "preprocessing_sha256": preprocessing_fingerprint(model.preprocessing),
-                     "theta_sha256": sha256(Path(args.theta_path)) if args.theta_path else None,
+                     "theta_sha256": sha256_file(Path(args.theta_path)) if args.theta_path else None,
                      "training_parameters": model.params,
                  })
     console.print(f"\n[green]✓[/green] Outputs in [cyan]{args.output_dir}[/cyan]")

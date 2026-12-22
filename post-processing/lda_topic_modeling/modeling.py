@@ -683,16 +683,15 @@ CHUNK_WEIGHTINGS = ("all_tokens", "in_vocabulary_tokens")
 def infer_distribution(model, dictionary, tokens, chunk_words, chunk_weighting="all_tokens"):
     """One document's topic distribution, or None without a known token.
 
-With *chunk_words* the document is split into chunks, each chunk is inferred
-separately and the distributions are averaged weighted by chunk length, so a
-book and an article both yield one comparable document-level mixture.
+    With *chunk_words* the document is split into chunks, each chunk is inferred
+    separately and the distributions are averaged weighted by chunk length, so a
+    book and an article both yield one comparable document-level mixture.
 
-Initialize each document independently of processing order/cache hits.
-
-Gensim draws the variational initialization from a mutable model RNG. A
-document-derived seed and restoration of that RNG make partial theta reuse
-produce exactly the same distributions as fresh inference for every row.
-"""
+    Each document is initialized independently of processing order and cache
+    hits. Gensim draws the variational initialization from a mutable model RNG;
+    a document-derived seed and restoration of that RNG make partial theta reuse
+    produce exactly the same distributions as fresh inference for every row.
+    """
     if chunk_weighting not in CHUNK_WEIGHTINGS:
         raise ValueError(f"Unknown chunk weighting {chunk_weighting!r}")
     seed = int.from_bytes(hashlib.sha256("\0".join(tokens).encode()).digest()[:4], "little")

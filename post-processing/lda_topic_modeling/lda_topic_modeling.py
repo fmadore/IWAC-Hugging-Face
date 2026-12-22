@@ -115,7 +115,7 @@ from iwac_pipeline.processing.lda_topic_modeling.gates import (  # noqa: E402
 )
 from iwac_pipeline.processing.lda_topic_modeling.artifacts import (  # noqa: E402
     frozen_preprocessing, prediction_tokenizer_kwargs, text_gate, publish_bundle,
-    split_document_indices, digest_file, text_fingerprint, preprocessing_fingerprint,
+    split_document_indices, text_fingerprint, preprocessing_fingerprint,
     current_training, trained_on, training_match,
 )
 from iwac_pipeline.processing.lda_topic_modeling.frozen import (  # noqa: E402
@@ -123,7 +123,7 @@ from iwac_pipeline.processing.lda_topic_modeling.frozen import (  # noqa: E402
     TOPIC_PROB_COL, TOPIC_TOPK_COL, FrozenModel,
 )
 from iwac_common.hub import load_hub_columns  # noqa: E402
-from iwac_common.paths import workspace_root  # noqa: E402
+from iwac_common.paths import sha256_file, workspace_root  # noqa: E402
 
 # Same .env resolution as every other stage (honours IWAC_ENV_FILE).
 load_environment()
@@ -352,7 +352,7 @@ def _export_theta(ds, theta_col, model_dir, model_name, num_topics, language, lo
         "model_id": model_name, "source_revision": source_revision,
         "repo_id": repo_id, "config_name": config_name,
         "language": language, "num_topics": num_topics,
-        "sha256": digest_file(out_path),
+        "sha256": sha256_file(out_path),
         "preprocessing_sha256": preprocessing_fingerprint(preprocessing) if preprocessing is not None else None,
         "min_vocab_tokens": min_vocab_tokens,
         "n_below_min_evidence": int(sum(r["below_min_evidence"] for r in rows)),

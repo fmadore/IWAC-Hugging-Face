@@ -1,7 +1,11 @@
-"""Separate installed code/resources from writable research workspaces."""
+"""Separate installed code/resources from writable research workspaces.
+
+Also holds the file checksum shared by mirrors, model bundles and manifests.
+"""
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 
@@ -21,4 +25,13 @@ def workspace_root() -> Path:
     return Path.cwd().resolve()
 
 
-__all__ = ["workspace_root"]
+def sha256_file(path: Path) -> str:
+    """Hex SHA-256 of a file's bytes, read in 1 MiB blocks."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+__all__ = ["sha256_file", "workspace_root"]

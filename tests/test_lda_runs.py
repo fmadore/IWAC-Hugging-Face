@@ -13,10 +13,11 @@ import sys
 import pytest
 from datasets import Dataset
 
+from iwac_common.paths import sha256_file
 from iwac_pipeline.analyses import topic_prevalence as prevalence
 from iwac_pipeline.processing.lda_topic_modeling import lda_topic_modeling as cli
 from iwac_pipeline.processing.lda_topic_modeling.artifacts import (
-    digest_file, frozen_preprocessing, load_preprocessing, resolve_bundle,
+    frozen_preprocessing, load_preprocessing, resolve_bundle,
 )
 
 THEMES = ("imam mosquée prière sermon fidèle minaret".split(), "école élève maître classe leçon cahier".split())
@@ -278,10 +279,10 @@ def test_moved_stopwords_leave_a_fitted_bundle_alone(hub):
     hub.run("articles", "fit", *FAST)
     hub.monkeypatch.undo()
     bundle, _ = resolve_bundle(hub.workspace / "lda_model")
-    files = {p.name: digest_file(p) for p in bundle.iterdir() if p.is_file()}
+    files = {p.name: sha256_file(p) for p in bundle.iterdir() if p.is_file()}
     saved, _ = load_preprocessing(bundle)
     assert {"contre", "porter"} <= set(saved["stopwords"])
     assert "contre" not in frozen_preprocessing(cli.modeling_stopwords("Français"), "Français", None)["stopwords"]
     model = cli.FrozenModel.load(hub.workspace / "lda_model")
     assert model.tokenize("lutte contre terrorisme") == ["lutte", "terrorisme"]
-    assert files == {p.name: digest_file(p) for p in bundle.iterdir() if p.is_file()}
+    assert files == {p.name: sha256_file(p) for p in bundle.iterdir() if p.is_file()}
