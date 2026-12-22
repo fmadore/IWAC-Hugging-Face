@@ -232,3 +232,39 @@ def load_preprocessing(directory: Path, *, allow_legacy: bool = False) -> tuple[
     )
     settings["fragment_stopwords"] = params["stopwords"].get("fragments", settings["fragment_stopwords"])
     return settings, params
+
+
+def trained_on(params: dict, preprocessing: dict | None = None) -> dict:
+    """The subset and language a bundle records (None = not recorded)."""
+    extra = params.get("extra", {})
+    return {"config_name": extra.get("config_name"),
+            "language": extra.get("language", (preprocessing or {}).get("language"))}
+
+
+def training_match(trained: dict, config_name: str, language: str) -> dict:
+    """Compare a bundle's training subset/language with the request.
+
+    An unrecorded field counts as a mismatch: fail closed rather than trust an
+    unlabelled model.
+    """
+    requested = {"config_name": config_name, "language": language}
+    mismatched = sorted(k for k in requested if trained[k] != requested[k])
+    return {"trained": trained, "requested": requested, "mismatched_fields": mismatched}
+
+
+def current_training(root: Path) -> dict | None:
+    """What the model a root currently points at was trained on; None if it has none.
+
+    Hashes are not verified: a damaged bundle must not block the fit that
+    replaces it. Unreadable records read as unrecorded.
+    """
+    directory = Path(root)
+    try:
+        if (directory / "current.json").exists():
+            directory /= json.loads((directory / "current.json").read_text(encoding="utf-8"))["bundle"]
+        elif not (directory / "training_parameters.json").exists() and not (directory / "lda_model").exists():
+            return None
+        params = json.loads((directory / "training_parameters.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, KeyError, TypeError):
+        params = {}
+    return trained_on(params, params.get("preprocessing"))

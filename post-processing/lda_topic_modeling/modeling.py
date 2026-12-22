@@ -52,7 +52,6 @@ from .constants import (
     DEFAULT_TOPIC_RANGE_STEP,
     DEFAULT_SWEEP_PASSES,
     DEFAULT_SWEEP_ITERATIONS,
-    DEFAULT_TOPIC_TOPK,
     STABILITY_TOPN_WORDS,
 )
 
@@ -346,6 +345,12 @@ def build_corpus(
     return [dictionary.doc2bow(doc) for doc in tokenized_docs]
 
 
+#: gensim's default (10) scores the last chunk of every pass only to log a
+#: perplexity nobody reads: on 700 long texts it took a fit from 7 s to 23 s.
+#: Training-only; a saved model infers the same whatever it was fitted with.
+EVAL_EVERY = None
+
+
 def create_lda_model(
     corpus: List[List[Tuple[int, int]]],
     dictionary: Dictionary,
@@ -380,6 +385,7 @@ def create_lda_model(
         alpha="auto",
         eta="auto",
         per_word_topics=True,
+        eval_every=EVAL_EVERY,
     )
 
     if workers and workers > 1:
@@ -674,8 +680,14 @@ def count_vocab_tokens(dictionary: Dictionary, tokens: List[str]) -> int:
 CHUNK_WEIGHTINGS = ("all_tokens", "in_vocabulary_tokens")
 
 
-def _infer_distribution(model, dictionary, tokens, chunk_words, chunk_weighting="all_tokens"):
-    """Initialize each document independently of processing order/cache hits.
+def infer_distribution(model, dictionary, tokens, chunk_words, chunk_weighting="all_tokens"):
+    """One document's topic distribution, or None without a known token.
+
+With *chunk_words* the document is split into chunks, each chunk is inferred
+separately and the distributions are averaged weighted by chunk length, so a
+book and an article both yield one comparable document-level mixture.
+
+Initialize each document independently of processing order/cache hits.
 
 Gensim draws the variational initialization from a mutable model RNG. A
 document-derived seed and restoration of that RNG make partial theta reuse
@@ -702,72 +714,6 @@ produce exactly the same distributions as fresh inference for every row.
         return dist / total_weight if total_weight else None
     finally:
         model.random_state = original_rng
-
-
-def predict_document(
-    model: LdaModel,
-    dictionary: Dictionary,
-    tokens: List[str],
-    minimum_probability: float = DEFAULT_MINIMUM_PROBABILITY,
-    topk: int = DEFAULT_TOPIC_TOPK,
-    chunk_words: int | None = None,
-    lambda_relevance: float | None = None,
-    word_probs: np.ndarray | None = None,
-    return_distribution: bool = False,
-    topic_labels: Dict[int, str] | None = None,
-    min_vocab_tokens: int | None = None,
-    chunk_weighting: str = "all_tokens",
-) -> Tuple[Any, ...]:
-    """Predict topics for a single tokenized document.
-
-    With *min_vocab_tokens*, a document with fewer in-vocabulary tokens
-    than that gets no assignment (topic, probability, label and top-k are
-    None) — a one-word document would otherwise score a confident topic.
-    Its distribution is still returned when *return_distribution* is set,
-    so exports can carry and flag it.
-
-    Returns (topic_id, probability, label, topk_str) — the dominant topic
-    plus a compact top-k distribution string ``"id:prob|id:prob|..."``
-    (descending probability, entries below *minimum_probability* dropped).
-    Returns (None, None, None, None) for empty docs.
-
-    With *return_distribution* set, a fifth element is appended: the full
-    document-topic distribution as a list of ``num_topics`` floats (theta),
-    or None for empty docs.
-
-    *lambda_relevance* / *word_probs* are forwarded to
-    :func:`get_topic_label` for relevance-weighted labels.
-
-    With *chunk_words* set (models trained on chunks), the document is
-    split into chunks, each chunk is inferred separately, and the
-    distributions are averaged weighted by chunk length — so a book and
-    an article both yield one comparable document-level mixture.
-    """
-    empty = (None, None, None, None, None) if return_distribution else (None, None, None, None)
-    if not tokens:
-        return empty
-
-    dist = _infer_distribution(model, dictionary, tokens, chunk_words, chunk_weighting)
-    if dist is None:
-        return empty
-    if min_vocab_tokens and count_vocab_tokens(dictionary, tokens) < min_vocab_tokens:
-        return empty[:4] + ([float(p) for p in dist],) if return_distribution else empty
-    ranked = [(int(tid), float(dist[tid])) for tid in np.argsort(dist)[::-1]]
-
-    best_topic_id, best_prob = ranked[0]
-    label = topic_labels[int(best_topic_id)] if topic_labels is not None else get_topic_label(
-        model, best_topic_id,
-        lambda_relevance=lambda_relevance, word_probs=word_probs,
-    )
-    topk_str = "|".join(
-        f"{int(tid)}:{prob:.4f}"
-        for tid, prob in ranked[:topk]
-        if prob >= minimum_probability
-    )
-    result = (int(best_topic_id), float(best_prob), label, topk_str or None)
-    if return_distribution:
-        return result + ([float(p) for p in dist],)
-    return result
 
 
 def apply_phraser(tokens: List[str], phraser: Tuple[Phraser, Phraser] | None) -> List[str]:
@@ -804,142 +750,6 @@ def tokenize_for_prediction(
     collocations = custom_collocations if custom_collocations is not None else CUSTOM_COLLOCATIONS
     tokens = apply_custom_collocations(tokens, collocations)
     return drop_fragments(tokens, fragment_stopwords)
-
-
-def predict_batch(
-    model: LdaModel,
-    dictionary: Dictionary,
-    batch: Dict[str, List[Any]],
-    text_col: str,
-    topic_id_col: str,
-    topic_prob_col: str,
-    topic_label_col: str,
-    stopwords: set[str] | None = None,
-    min_token_length: int = 2,
-    phraser: Tuple[Phraser, Phraser] | None = None,
-    topic_topk_col: str | None = None,
-    topk: int = DEFAULT_TOPIC_TOPK,
-    chunk_words: int | None = None,
-    language: str = "Français",
-    model_name_col: str | None = None,
-    model_name: str | None = None,
-    theta_col: str | None = None,
-    lambda_relevance: float | None = None,
-    word_probs: np.ndarray | None = None,
-    custom_collocations: List[Tuple[str, ...]] | None = None,
-    fragment_stopwords: set[str] | None = None,
-    topic_labels: Dict[int, str] | None = None,
-    include_unknown_language: bool = False,
-    min_vocab_tokens: int | None = None,
-    evidence_col: str | None = None,
-    chunk_weighting: str = "all_tokens",
-    excluded_ids: set[str] | frozenset[str] | None = None,
-    text_gate: Callable[[str], str] | None = None,
-) -> Dict[str, List[Any]]:
-    """Predict topics for a HuggingFace dataset batch (batched map function).
-
-    Only rows whose ``language`` equals *language* are processed. Skipped
-    rows KEEP whatever topic values the batch already carries (None on a
-    first run) — so per-language models compose: the French model fills
-    French rows, then an English model fills English rows without erasing
-    the French ones. When *topic_topk_col* is set, a compact top-k
-    distribution string (``"id:prob|id:prob|..."``) is stored alongside
-    the dominant topic.
-
-    When *model_name_col* is set, *model_name* (the model identity,
-    ``lda-sha256:<digest>``) is written for every row this pass computes,
-    so FR/EN models sharing the lda_* columns stay disambiguated; skipped
-    rows keep their existing value (same preserve pattern as the topic
-    columns).
-
-    *min_vocab_tokens* is the minimum-evidence floor: a computed row with
-    fewer in-vocabulary tokens gets null topic columns (it still carries
-    *model_name*, recording that this model declined it). *evidence_col*,
-    when set, receives each computed row's in-vocabulary token count.
-
-    *excluded_ids* (``o:id`` strings from the reviewed topic-model exclusion
-    registry) get the same shape without inference: null topic columns, the
-    *model_name*, and no theta or evidence count.
-
-    When *theta_col* is set, the full document-topic distribution (list of
-    ``num_topics`` floats) is stored for computed rows (None elsewhere),
-    including rows below the evidence floor — the caller extracts it into
-    ``predictions/<run>/doc_topics.parquet`` and drops the column before
-    pushing.
-
-    *lambda_relevance* / *word_probs* enable relevance-weighted labels
-    (see :func:`get_topic_label`); both default to the legacy behavior.
-    """
-    texts = batch[text_col]
-    languages = batch.get("language", [None] * len(texts))
-    if excluded_ids and "o:id" not in batch:
-        raise ValueError("Topic-model exclusions need an 'o:id' column")
-    ids = batch.get("o:id", [None] * len(texts))
-
-    def _existing(col: str | None) -> List[Any]:
-        vals = batch.get(col) if col else None
-        return list(vals) if vals is not None else [None] * len(texts)
-
-    topics: List[int | None] = _existing(topic_id_col)
-    probabilities: List[float | None] = _existing(topic_prob_col)
-    labels: List[str | None] = _existing(topic_label_col)
-    topks: List[str | None] = _existing(topic_topk_col)
-    model_names: List[str | None] = _existing(model_name_col)
-    # Theta and evidence are per-pass outputs, never merged from existing data.
-    thetas: List[List[float] | None] = [None] * len(texts)
-    evidence: List[int | None] = [None] * len(texts)
-
-    sw = stopwords or set()
-
-    for i, text in enumerate(texts):
-        lang = languages[i] if i < len(languages) else None
-        unknown = lang is None or not str(lang).strip()
-        if (unknown and not include_unknown_language) or (not unknown and lang != language):
-            continue
-        if not text or not str(text).strip():
-            # A removed source text must not retain an old topic assignment.
-            topics[i] = probabilities[i] = labels[i] = topks[i] = model_names[i] = None
-            continue
-        if excluded_ids and str(ids[i]) in excluded_ids:
-            # Reviewed exclusion: assessed by this model, deliberately left
-            # without a topic (as below the evidence floor).
-            topics[i] = probabilities[i] = labels[i] = topks[i] = None
-            model_names[i] = model_name
-            continue
-
-        tokens = tokenize_for_prediction(
-            text, sw, phraser, min_token_length,
-            custom_collocations=custom_collocations, fragment_stopwords=fragment_stopwords,
-            text_gate=text_gate,
-        )
-        tid, prob, label, topk_str, theta = predict_document(
-            model, dictionary, tokens, topk=topk, chunk_words=chunk_words,
-            lambda_relevance=lambda_relevance, word_probs=word_probs,
-            return_distribution=True,
-            topic_labels=topic_labels,
-            min_vocab_tokens=min_vocab_tokens,
-            chunk_weighting=chunk_weighting,
-        )
-        topics[i] = tid
-        probabilities[i] = prob
-        labels[i] = topic_labels.get(tid, label) if topic_labels is not None and tid is not None else label
-        topks[i] = topk_str
-        model_names[i] = model_name
-        thetas[i] = theta
-        evidence[i] = count_vocab_tokens(dictionary, tokens)
-
-    batch[topic_id_col] = topics
-    batch[topic_prob_col] = probabilities
-    batch[topic_label_col] = labels
-    if topic_topk_col is not None:
-        batch[topic_topk_col] = topks
-    if model_name_col is not None:
-        batch[model_name_col] = model_names
-    if theta_col is not None:
-        batch[theta_col] = thetas
-    if evidence_col is not None:
-        batch[evidence_col] = evidence
-    return batch
 
 
 def compute_coherence(
@@ -1006,12 +816,9 @@ def export_topic_table(
     model_dir: Path,
     *,
     model_name: str,
+    labels: Dict[int, str],
     counts: Dict[int, int] | None = None,
-    top_n: int = 6,
     top_words: int = 15,
-    lambda_relevance: float | None = None,
-    word_probs: np.ndarray | None = None,
-    labels: Dict[int, str] | None = None,
 ) -> Path:
     """Write ``topics.csv`` into *model_dir*: one row per topic of this model.
 
@@ -1036,16 +843,12 @@ def export_topic_table(
             "n_documents", "share",
         ])
         for tid in range(model.num_topics):
-            label = labels[tid] if labels is not None else get_topic_label(
-                model, tid, top_n=top_n, lambda_relevance=lambda_relevance,
-                word_probs=word_probs,
-            )
             words = "|".join(
                 f"{word}:{prob:.4f}" for word, prob in model.show_topic(tid, topn=top_words)
             )
             n = int(counts.get(tid, 0))
             writer.writerow([
-                model_name, tid, label, words, n,
+                model_name, tid, labels[tid], words, n,
                 f"{n / total:.4f}" if total else "",
             ])
     return path
@@ -1208,6 +1011,72 @@ def topic_stability_jaccard(
     return float(np.mean(pair_scores))
 
 
+def _sweep_coherence(measure: str, model, texts, dictionary, corpus) -> float:
+    """One finite coherence score, or an error."""
+    inputs = {"corpus": corpus} if measure == "u_mass" else {"texts": texts}
+    score = float(CoherenceModel(model=model, dictionary=dictionary, coherence=measure, **inputs).get_coherence())
+    if not np.isfinite(score):
+        raise ValueError("Coherence is nonfinite")
+    return score
+
+
+def _sweep_k(
+    k: int, seeds: List[int], corpus, dictionary, tokenized_docs, holdout_corpus,
+    log: logging.Logger, **training: Any,
+) -> Dict[str, Any]:
+    """Train one reduced model per seed at this *k* and score them."""
+    models: List[LdaModel] = []
+    cv_per_seed: List[float | None] = []
+    perplexities: List[float] = []
+
+    for seed in seeds:
+        log.info(f"Training LDA with k={k} (seed={seed})...")
+        model = LdaModel(
+            corpus=corpus, id2word=dictionary, num_topics=k, random_state=seed,
+            alpha="auto", eta="auto", per_word_topics=True, eval_every=EVAL_EVERY, **training,
+        )
+        models.append(model)
+        # C_v (primary criterion), per seed
+        try:
+            cv_per_seed.append(_sweep_coherence("c_v", model, tokenized_docs, dictionary, corpus))
+            log.info(f"  k={k} seed={seed}  C_v={cv_per_seed[-1]:.4f}")
+        except Exception as e:
+            log.warning(f"  k={k} seed={seed}  C_v failed: {e}")
+            cv_per_seed.append(None)
+        # Held-out log-perplexity (per-word bound; higher = better)
+        if holdout_corpus:
+            try:
+                value = float(model.log_perplexity(holdout_corpus))
+                if not np.isfinite(value):
+                    raise ValueError("Held-out log-perplexity is nonfinite")
+                perplexities.append(value)
+            except Exception as e:
+                log.warning(f"  k={k} seed={seed}  log_perplexity failed: {e}")
+
+    cv_valid = [c for c in cv_per_seed if c is not None]
+    entry: Dict[str, Any] = {
+        "k": k,
+        "c_v": float(np.mean(cv_valid)) if cv_valid else None,
+        "c_v_sd": float(np.std(cv_valid, ddof=1)) if len(cv_valid) > 1 else None,
+        "c_v_per_seed": cv_per_seed if len(seeds) > 1 else None,
+        "stability_jaccard": topic_stability_jaccard(models),  # None with one seed
+        "holdout_log_perplexity": float(np.mean(perplexities)) if perplexities else None,
+    }
+    if len(seeds) > 1 and entry["c_v"] is not None:
+        log.info(
+            f"  k={k}  mean C_v={entry['c_v']:.4f}"
+            + (f" (sd={entry['c_v_sd']:.4f})" if entry["c_v_sd"] is not None else "")
+            + (f"  stability={entry['stability_jaccard']:.3f}" if entry["stability_jaccard"] is not None else "")
+        )
+    # Secondary metrics on the first-seed model only (cost control)
+    for measure in ("c_npmi", "u_mass"):
+        try:
+            entry[measure] = _sweep_coherence(measure, models[0], tokenized_docs, dictionary, corpus)
+        except Exception:
+            entry[measure] = None
+    return entry
+
+
 def find_optimal_topics(
     corpus: List[List[Tuple[int, int]]],
     dictionary: Dictionary,
@@ -1270,115 +1139,15 @@ def find_optimal_topics(
         + (f"; held-out eval on {len(holdout_corpus)} docs" if holdout_corpus else "")
     )
 
-    results: List[Dict[str, Any]] = []
     if not candidates:
         raise ValueError("Topic sweep must contain at least one candidate")
-    best_k = candidates[0]
-    best_cv = -1.0
-
-    for k in track(candidates, description="Topic optimisation"):
-        seed_models: List[LdaModel] = []
-        cv_per_seed: List[float | None] = []
-        perplexities: List[float] = []
-
-        for seed in seeds:
-            log.info(f"Training LDA with k={k} (seed={seed})...")
-            model = LdaModel(
-                corpus=corpus,
-                id2word=dictionary,
-                num_topics=k,
-                passes=sweep_passes,
-                iterations=sweep_iterations,
-                chunksize=chunksize,
-                random_state=seed,
-                alpha="auto",
-                eta="auto",
-                per_word_topics=True,
-            )
-            seed_models.append(model)
-
-            # C_v (primary criterion), per seed
-            try:
-                cm_cv = CoherenceModel(
-                    model=model, texts=tokenized_docs,
-                    dictionary=dictionary, coherence="c_v",
-                )
-                cv = float(cm_cv.get_coherence())
-                if not np.isfinite(cv):
-                    raise ValueError("Coherence is nonfinite")
-                cv_per_seed.append(cv)
-                log.info(f"  k={k} seed={seed}  C_v={cv:.4f}")
-            except Exception as e:
-                log.warning(f"  k={k} seed={seed}  C_v failed: {e}")
-                cv_per_seed.append(None)
-
-            # Held-out log-perplexity (per-word bound; higher = better)
-            if holdout_corpus:
-                try:
-                    value = float(model.log_perplexity(holdout_corpus))
-                    if not np.isfinite(value):
-                        raise ValueError("Held-out log-perplexity is nonfinite")
-                    perplexities.append(value)
-                except Exception as e:
-                    log.warning(f"  k={k} seed={seed}  log_perplexity failed: {e}")
-
-        entry: Dict[str, Any] = {"k": k}
-
-        cv_valid = [c for c in cv_per_seed if c is not None]
-        if cv_valid:
-            mean_cv = float(np.mean(cv_valid))
-            entry["c_v"] = mean_cv
-            entry["c_v_sd"] = float(np.std(cv_valid, ddof=1)) if len(cv_valid) > 1 else None
-            if mean_cv > best_cv:
-                best_cv = mean_cv
-                best_k = k
-        else:
-            entry["c_v"] = None
-            entry["c_v_sd"] = None
-        entry["c_v_per_seed"] = cv_per_seed if n_seeds > 1 else None
-
-        # Topic stability across seeds (None when n_seeds == 1)
-        entry["stability_jaccard"] = topic_stability_jaccard(seed_models)
-
-        entry["holdout_log_perplexity"] = (
-            float(np.mean(perplexities)) if perplexities else None
-        )
-
-        if n_seeds > 1 and entry["c_v"] is not None:
-            log.info(
-                f"  k={k}  mean C_v={entry['c_v']:.4f}"
-                + (f" (sd={entry['c_v_sd']:.4f})" if entry["c_v_sd"] is not None else "")
-                + (f"  stability={entry['stability_jaccard']:.3f}"
-                   if entry["stability_jaccard"] is not None else "")
-            )
-
-        # Secondary metrics on the first-seed model only (cost control)
-        first_model = seed_models[0]
-        try:
-            cm_npmi = CoherenceModel(
-                model=first_model, texts=tokenized_docs,
-                dictionary=dictionary, coherence="c_npmi",
-            )
-            value = float(cm_npmi.get_coherence())
-            entry["c_npmi"] = value if np.isfinite(value) else None
-        except Exception:
-            entry["c_npmi"] = None
-
-        try:
-            cm_umass = CoherenceModel(
-                model=first_model, corpus=corpus,
-                dictionary=dictionary, coherence="u_mass",
-            )
-            value = float(cm_umass.get_coherence())
-            entry["u_mass"] = value if np.isfinite(value) else None
-        except Exception:
-            entry["u_mass"] = None
-
-        results.append(entry)
-
-    if all(r.get("c_v") is None for r in results):
-        raise RuntimeError("Every C_v coherence computation failed; no model was selected")
-    else:
-        label = "mean C_v" if n_seeds > 1 else "C_v"
-        log.info(f"Highest {label}: k={best_k} ({label}={best_cv:.4f}); diagnostic, not a selection rule")
+    results = [
+        _sweep_k(k, seeds, corpus, dictionary, tokenized_docs, holdout_corpus, log,
+                 passes=sweep_passes, iterations=sweep_iterations, chunksize=chunksize)
+        for k in track(candidates, description="Topic optimisation")
+    ]
+    ranking = sweep_ranking(results)  # an error when every C_v failed
+    best_k = ranking["best_k"]
+    label = "mean C_v" if n_seeds > 1 else "C_v"
+    log.info(f"Highest {label}: k={best_k} ({label}={ranking['best_c_v']:.4f}); diagnostic, not a selection rule")
     return best_k, results

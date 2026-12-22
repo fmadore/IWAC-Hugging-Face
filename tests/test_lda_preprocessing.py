@@ -8,6 +8,8 @@ order; and a document with almost no in-vocabulary evidence gets no topic.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 from datasets import Dataset, Sequence, Value
 from gensim.corpora import Dictionary
@@ -22,14 +24,13 @@ from lda_topic_modeling.constants import (
     LDA_GEO_STOPWORDS,
     modeling_stopwords,
 )
+from lda_topic_modeling.frozen import EVIDENCE_COL, NEW_COLUMNS, THETA_COL, FrozenModel
 from lda_topic_modeling.lda_topic_modeling import prepare_training_corpus
 from lda_topic_modeling.modeling import (
     _normalize_token,
     _select_label_words,
     build_dictionary,
     get_topic_label,
-    predict_batch,
-    predict_document,
     tokenize_documents,
     tokenize_for_prediction,
 )
@@ -261,69 +262,54 @@ def _toy_model():
     dictionary = Dictionary(docs)
     corpus = [dictionary.doc2bow(d) for d in docs]
     model = LdaModel(corpus, id2word=dictionary, num_topics=2, random_state=42, passes=2)
-    return model, dictionary
+    return FrozenModel(model, dictionary, None, frozen_preprocessing(set(), "Français", None), "m",
+                       Path("."), {0: "a", 1: "b"})
 
 
 class TestMinimumEvidence:
+    def _predict(self, text, floor):
+        return _toy_model().predict_batch({"lemma_nostop": [text], "language": ["Français"]},
+                                          min_vocab_tokens=floor)
+
     def test_below_floor_has_no_assignment_but_keeps_theta(self):
-        model, dictionary = _toy_model()
-        tid, prob, label, topk, theta = predict_document(
-            model, dictionary, ["imam", "inconnu"], return_distribution=True,
-            topic_labels={0: "a", 1: "b"}, min_vocab_tokens=5,
-        )
-        assert (tid, prob, label, topk) == (None, None, None, None)
-        assert theta is not None and np.isclose(sum(theta), 1)
+        out = self._predict("imam inconnu", 5)
+        assert [out[c][0] for c in NEW_COLUMNS[:4]] == [None] * 4
+        assert out[THETA_COL][0] is not None and np.isclose(sum(out[THETA_COL][0]), 1)
 
     def test_at_floor_is_assigned(self):
-        model, dictionary = _toy_model()
-        result = predict_document(model, dictionary, ["imam", "mosquée"] * 3,
-                                  topic_labels={0: "a", 1: "b"}, min_vocab_tokens=5)
-        assert result[0] is not None
+        assert self._predict("imam mosquée imam mosquée imam", 5)["lda_topic_id"][0] is not None
 
     def test_default_has_no_floor(self):
-        model, dictionary = _toy_model()
-        assert predict_document(model, dictionary, ["imam"], topic_labels={0: "a", 1: "b"})[0] is not None
+        assert self._predict("imam", None)["lda_topic_id"][0] is not None
 
     def test_batch_nulls_stale_values_and_reports_evidence(self):
-        model, dictionary = _toy_model()
-        batch = {
-            "lemma_nostop": ["imam", "imam mosquée prière imam mosquée prière"],
-            "language": ["Français", "Français"],
-            "lda_topic_id": [1, None], "lda_topic_prob": [0.9, None],
-            "lda_topic_label": ["old", None], "lda_topic_topk": ["1:0.9", None],
-            "lda_model_name": ["old-model", None],
-        }
-        out = predict_batch(
-            model, dictionary, batch, "lemma_nostop", "lda_topic_id", "lda_topic_prob",
-            "lda_topic_label", topic_topk_col="lda_topic_topk", model_name_col="lda_model_name",
-            model_name="m", theta_col="_theta", min_vocab_tokens=5, evidence_col="_n",
-            topic_labels={0: "a", 1: "b"}, custom_collocations=[], fragment_stopwords=set(),
-        )
+        out = _toy_model().predict_batch({
+            "lemma_nostop": ["imam", "imam mosquée prière imam mosquée prière", " ", "imam"],
+            "language": ["Français"] * 3 + ["Anglais"],
+            "lda_topic_id": [1, None, 1, 7], "lda_topic_prob": [0.9, None, 0.9, 0.7],
+            "lda_topic_label": ["old", None, "old", "english"], "lda_topic_topk": ["1:0.9", None, "1:0.9", "7:0.7"],
+            "lda_model_name": ["old-model", None, "old-model", "en-model"],
+        }, min_vocab_tokens=5)
         assert out["lda_topic_id"][0] is None and out["lda_topic_label"][0] is None
-        assert out["lda_model_name"][0] == "m" and out["_theta"][0] is not None
-        assert out["_n"] == [1, 6]
+        assert out["lda_model_name"][0] == "m" and out[THETA_COL][0] is not None
+        assert out[EVIDENCE_COL] == [1, 6, None, None]
         assert out["lda_topic_id"][1] is not None
+        # Text gone: nothing stays, model identity included. Other language: untouched.
+        assert [out[c][2] for c in NEW_COLUMNS] == [None] * 5
+        assert [out[c][3] for c in NEW_COLUMNS] == [7, 0.7, "english", "7:0.7", "en-model"]
 
     def test_all_null_batch_maps_with_declared_types(self):
-        model, dictionary = _toy_model()
+        model = _toy_model()
         ds = Dataset.from_dict({"lemma_nostop": ["imam", "prière", "école élève"],
                                 "language": ["Français"] * 3})
         features = ds.features.copy()
         features.update({
             "lda_topic_id": Value("int64"), "lda_topic_prob": Value("float64"),
             "lda_topic_label": Value("string"), "lda_topic_topk": Value("string"),
-            "lda_model_name": Value("string"), "_n": Value("int64"),
-            "_theta": Sequence(Value("float64")),
+            "lda_model_name": Value("string"), EVIDENCE_COL: Value("int64"),
+            THETA_COL: Sequence(Value("float64")),
         })
-        out = ds.map(
-            lambda b: predict_batch(
-                model, dictionary, b, "lemma_nostop", "lda_topic_id", "lda_topic_prob",
-                "lda_topic_label", topic_topk_col="lda_topic_topk",
-                model_name_col="lda_model_name", model_name="m", theta_col="_theta",
-                min_vocab_tokens=5, evidence_col="_n", topic_labels={0: "a", 1: "b"},
-                custom_collocations=[], fragment_stopwords=set(),
-            ),
-            batched=True, batch_size=1, features=features,
-        )
+        out = ds.map(lambda b: model.predict_batch(b, min_vocab_tokens=5),
+                     batched=True, batch_size=1, features=features)
         assert out["lda_topic_id"] == [None, None, None]
         assert out.features["lda_topic_id"] == Value("int64")
