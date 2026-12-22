@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+import zlib
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Sequence, Tuple
 
@@ -56,6 +57,10 @@ def repo_slug(repo_id: str) -> str:
 
 def input_fingerprint(*parts: Any) -> str:
     """Stable hash of everything a cached value was computed from.
+
+    Also the persisted input hash of the lemma and embedding columns; the
+    word-count and lexical stages persist ``iwac_common.enrichment.fingerprint``.
+    The digests differ, so exchanging the two would recompute every row.
 
     A configuration fingerprint in the filename proves the cache came from the
     same model; it says nothing about whether the row's *text* is still the
@@ -88,14 +93,28 @@ def cached_value(cache: Dict[str, Any], key: Any, fingerprint: str) -> Any:
     return None
 
 
+def _quarantine(cache_file: Path, reason: Exception) -> None:
+    """Set an unreadable cache aside as ``<name>.corrupt`` so the run can write
+    a new one. Left in place, a damaged SQLite file fails every later
+    checkpoint too, and so blocks each re-run until someone deletes it."""
+    aside = cache_file.with_name(f"{cache_file.name}.corrupt")
+    try:
+        cache_file.replace(aside)
+    except OSError as exc:
+        logger.warning(f"Unreadable cache {cache_file} ({reason}) could not be moved aside: {exc}")
+        return
+    logger.warning(f"Unreadable cache ({reason}); moved to {aside}, starting fresh.")
+
+
 def iter_cache(cache_file: Path) -> Iterator[Tuple[str, Any]]:
     """Yield ``(key, entry)`` one at a time, decoding each entry lazily.
 
     For the SQLite cache only one decoded entry is alive at a time, so a
     caller can keep the entries it needs (as compact arrays) without holding
-    every decoded vector at once. Yields nothing for a missing file; stops
-    with a warning on an unreadable one (entries already yielded carry their
-    own input hash and remain valid).
+    every decoded vector at once. Yields nothing for a missing file. A damaged
+    one is moved aside as ``*.corrupt`` with a warning (entries already yielded
+    carry their own input hash and remain valid); any other read failure, such
+    as a locked database, leaves the file in place.
     """
     if not cache_file.exists():
         return
@@ -104,7 +123,12 @@ def iter_cache(cache_file: Path) -> Iterator[Tuple[str, Any]]:
             connection = sqlite3.connect(cache_file)
             try:
                 for key, value in connection.execute("SELECT key, value FROM entries"):
-                    yield key, json.loads(value)
+                    try:
+                        entry = json.loads(value)
+                    except ValueError as e:
+                        logger.warning(f"Ignoring unreadable cache entry {key!r}: {e}")
+                        continue
+                    yield key, entry
             finally:
                 connection.close()
             return
@@ -112,8 +136,15 @@ def iter_cache(cache_file: Path) -> Iterator[Tuple[str, Any]]:
             data = json.load(f)
         logger.info(f"Loaded {len(data)} cached entries from {cache_file}")
         yield from data.items()
+    except (gzip.BadGzipFile, EOFError, zlib.error, ValueError) as e:
+        _quarantine(cache_file, e)
     except Exception as e:  # noqa: BLE001
-        logger.warning(f"Failed to load cache ({e}), starting fresh.")
+        # OperationalError (locked, missing table) is not damage; a plain
+        # DatabaseError ("file is not a database", "malformed") is.
+        if isinstance(e, sqlite3.DatabaseError) and not isinstance(e, sqlite3.OperationalError):
+            _quarantine(cache_file, e)
+        else:
+            logger.warning(f"Failed to load cache ({e}), starting fresh.")
 
 
 def load_cache(cache_file: Path) -> Dict[str, Any]:
@@ -121,11 +152,7 @@ def load_cache(cache_file: Path) -> Dict[str, Any]:
 
     Returns an empty dict if the file is missing or unreadable.
     """
-    try:
-        return dict(iter_cache(cache_file))
-    except Exception as e:  # noqa: BLE001
-        logger.warning(f"Failed to load cache ({e}), starting fresh.")
-        return {}
+    return dict(iter_cache(cache_file))
 
 
 def save_cache(cache: Dict[str, Any], cache_file: Path) -> None:
