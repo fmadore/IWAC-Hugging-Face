@@ -275,6 +275,20 @@ class TestIssue42Tiers:
         assert "die" not in get_topic_label(model, 0, top_n=3)  # no language: every set applies
         assert "ivorian" not in get_topic_label(model, 0, top_n=3, language="Anglais")
 
+    def test_french_contractions_in_english_stopwords_do_not_veto_english_words(self):
+        from types import SimpleNamespace
+
+        from lda_topic_modeling.modeling import get_topic_label
+
+        model = SimpleNamespace(
+            show_topic=lambda t, topn: [
+                ("d'une", 0.5), ("n’est", 0.4), ("dune", 0.3), ("nest", 0.2), ("sahara", 0.1),
+            ]
+        )
+        label = get_topic_label(model, 0, top_n=3, language="Anglais")
+        assert "d'une" not in label and "n’est" not in label
+        assert "dune" in label and "nest" in label and "sahara" in label
+
     def test_older_porto_novo_compounds_are_vetoed_in_labels(self):
         assert _contains_artifact(_normalize_token("porto_novo_république"))
         assert _contains_artifact(_normalize_token("marie_nathalie_leblanc"))

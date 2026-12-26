@@ -18,14 +18,14 @@ import pandas as pd
 
 try:
     from iwac_pipeline.analyses._research import (
-        ShingleJaccard, add_input_args, dates, load_input, save_reports, shingles, source_link, string, words,
+        ShingleJaccard, add_input_args, dates, has_min_words, load_input, save_reports, shingles, source_link, string,
     )
 except ModuleNotFoundError as exc:
     if not (exc.name or "").startswith("iwac_pipeline"):
         raise
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from _research import (  # noqa: E402
-        ShingleJaccard, add_input_args, dates, load_input, save_reports, shingles, source_link, string, words,
+        ShingleJaccard, add_input_args, dates, has_min_words, load_input, save_reports, shingles, source_link, string,
     )
 
 __all__ = ["evaluate_pairs", "reprint_candidates", "shingles", "vector"]
@@ -62,7 +62,7 @@ def _eligible_records(df, *, embedding_column, text_column, shingle_size, max_da
         v = vector(row[embedding_column])
         if v is None:
             reason = "missing_or_invalid_embedding"
-        elif len(words(string(row[text_column]))) < shingle_size:
+        elif not has_min_words(string(row[text_column]), shingle_size):
             reason = "text_shorter_than_shingle"
         day = pd.Timestamp(string(row.get("pub_date"))) if precision.loc[idx] == "day" else None
         if max_days is not None and day is None:

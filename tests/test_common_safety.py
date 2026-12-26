@@ -199,6 +199,14 @@ def test_csv_mirror_reads_dates_and_ids_as_text(monkeypatch, tmp_path):
     assert list(subset.columns) == ["o:id", "subject_ids"]
 
 
+def test_csv_mirror_deserializes_private_fields_lists(monkeypatch, tmp_path):
+    payload = b'o:id,private_fields\n1,"[""identifier"", ""pub_date""]"\n2,"[]"\n3,\n'
+    _write_manifest(tmp_path, payload, rows=3)
+    monkeypatch.setattr(_common, "REPO_ROOT", tmp_path)
+    frame = _common.load_subset_dataframe("owner/repo", "articles", source="csv")
+    assert frame["private_fields"].tolist() == [["identifier", "pub_date"], [], []]
+
+
 # --- code provenance --------------------------------------------------------
 
 def _git(*argv, cwd):

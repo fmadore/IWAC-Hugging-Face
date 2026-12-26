@@ -91,7 +91,7 @@ from iwac_common.repos import (  # noqa: E402
     load_public_columns,
 )
 from iwac_common.sentiment_panel import all_justification_columns  # noqa: E402
-from iwac_common.schema import ALL_CONFIGS  # noqa: E402
+from iwac_common.schema import ALL_CONFIGS, dataset_to_pandas  # noqa: E402
 from iwac_common.write_policy import (  # noqa: E402
     PublicationPolicyError,
     prepare_public_projection,
@@ -411,7 +411,7 @@ def prepare_subset(
     with console.status(f"[bold green]Loading '{cfg}' from {repo}...", spinner="dots"):
         ds = load_dataset(repo, name=cfg, split="train", token=token, revision=revision)
     try:
-        public_df, excluded_items = prepare_public_projection(ds.to_pandas(), cfg)
+        public_df, excluded_items = prepare_public_projection(dataset_to_pandas(ds), cfg)
     except PublicationPolicyError as exc:
         console.print(f"[red]✗[/red] {exc}")
         sys.exit(1)

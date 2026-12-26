@@ -23,6 +23,29 @@ except ModuleNotFoundError as exc:
         outlet_keys, present, save_reports, series, source_link, string,
     )
     from _stats import language_mask  # noqa: E402
+from iwac_common.schema import SUBSETS  # noqa: E402
+
+_PROVENANCE_SUFFIXES = ("_input_hash", "_config_hash", "_config_json")
+
+
+def _embedding_columns(df: pd.DataFrame, config: str | None) -> list[str]:
+    """Embedding column(s) expected for this subset, or detected from *df*."""
+    detected = [
+        c for c in df.columns
+        if c.startswith("embedding_") and not c.endswith(_PROVENANCE_SUFFIXES)
+    ]
+    if config and config in SUBSETS:
+        expected = list(SUBSETS[config].embedding_columns or ())
+        if not expected or any(c in df.columns for c in expected) or not detected:
+            return expected
+    return detected or ["embedding_OCR"]
+
+
+def _outlet_dimension(df: pd.DataFrame) -> str:
+    """Primary outlet label column for aggregate reporting."""
+    if "newspaper" not in df and "publisher" in df:
+        return "publisher"
+    return "newspaper"
 
 
 def _access(df: pd.DataFrame) -> pd.Series:
@@ -44,6 +67,9 @@ def _ledger(df: pd.DataFrame, metrics) -> pd.DataFrame:
                           index=df.index)
     for column in ("country", "newspaper", "newspaper_ids", "language"):
         ledger[column] = series(df, column).map(lambda x: string(x, MISSING))
+    if "publisher" in df or "publisher_ids" in df:
+        for column in ("publisher", "publisher_ids"):
+            ledger[column] = series(df, column).map(lambda x: string(x, MISSING))
     ledger["outlet_key"] = outlet_keys(df, scope_titles=False).fillna(MISSING)
     ledger["pub_date"] = series(df, "pub_date").map(string)
     ledger["year"] = years
@@ -82,7 +108,7 @@ def _stable_outlets(ledger, year_min, year_max, min_outlet_year) -> set:
 
 
 def coverage_report(df, *, year_min=1900, year_max=2100, languages=(), require=(),
-                    min_outlet_year=1):
+                    min_outlet_year=1, config: str | None = None):
     """Return aggregate counts plus a row-level inclusion ledger, never article text.
 
     Multi-valued country/language strings remain joint categories, so totals
@@ -94,7 +120,8 @@ def coverage_report(df, *, year_min=1900, year_max=2100, languages=(), require=(
     for column in require:
         if column not in df:
             raise ValueError(f"Required column is absent: {column}")
-    metrics = list(dict.fromkeys(["OCR", "lemma_nostop", "embedding_OCR", "lda_topic_id", *require,
+    embedding_cols = _embedding_columns(df, config)
+    metrics = list(dict.fromkeys(["OCR", "lemma_nostop", *embedding_cols, "lda_topic_id", *require,
                                 *(c for c in df if c.endswith(("_polarite", "_subjectivite_score",
                                                               "_centralite_islam_musulmans")))]))
     ledger = _ledger(df, metrics)
@@ -102,8 +129,9 @@ def coverage_report(df, *, year_min=1900, year_max=2100, languages=(), require=(
                                  languages=languages, require=require)
     ledger["exclusion_reasons"] = reasons
     ledger["included"] = reasons.eq("")
+    outlet_dim = _outlet_dimension(df)
     aggregates = []
-    for dims in (("country",), ("newspaper",), ("year",), ("language",),
+    for dims in (("country",), (outlet_dim,), ("year",), ("language",),
                  ("access",), ("date_precision",), ("country", "outlet_key", "year")):
         for key, group in ledger.groupby(list(dims), dropna=False, sort=True):
             keys = key if isinstance(key, tuple) else (key,)
@@ -143,12 +171,22 @@ def main():
     from iwac_common.sentiment_panel import all_columns
     annotation_columns = [c for c in all_columns() if c.endswith(
         ("_polarite", "_subjectivite_score", "_centralite_islam_musulmans"))]
+    spec = SUBSETS.get(args.config)
+    all_embeddings = list(dict.fromkeys(
+        col for subset in SUBSETS.values() for col in (subset.embedding_columns or ())
+    ))
+    embedding_cols = (
+        all_embeddings if getattr(args, "input", None)
+        else (list(spec.embedding_columns) if spec and spec.embedding_columns else ["embedding_OCR"])
+    )
     columns = list(dict.fromkeys(["o:id", "iwac_url", "country", "newspaper", "newspaper_ids",
-        "pub_date", "language", "OCR_is_public", "o:is_public", "item_is_public", "OCR",
-        "lemma_nostop", "embedding_OCR", "lda_topic_id", *annotation_columns, *args.require]))
+        "publisher", "publisher_ids", "pub_date", "language", "OCR_is_public", "o:is_public",
+        "item_is_public", "OCR", "lemma_nostop", *embedding_cols, "lda_topic_id",
+        *annotation_columns, *args.require]))
     df = load_input(args, columns=columns)
     cells, ledger, summary = coverage_report(df, year_min=args.year_min, year_max=args.year_max,
-        languages=args.languages, require=args.require, min_outlet_year=args.min_outlet_year)
+        languages=args.languages, require=args.require, min_outlet_year=args.min_outlet_year,
+        config=None if getattr(args, "input", None) else args.config)
     save_reports(args, df, "corpus_coverage", {"cells": cells, "inclusion": ledger}, summary)
 
 

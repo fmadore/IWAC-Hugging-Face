@@ -358,9 +358,14 @@ class TestIndexThumbnailGate:
             assert tuple(kwargs.get("affected_fields", ())) == ("thumbnail",)
             return "https://example.test/thumb.jpg"
 
+        class _PublicMediaApi:
+            async def fetch_media_data(self, media_id):
+                return {"o:id": media_id, "o:is_public": True}
+
+        omeka_client.media_stats.reset()
         monkeypatch.setattr(idx, "fetch_iiif_thumbnail_url", fake_thumbnail)
         monkeypatch.setattr(omeka_client, "fetch_iiif_thumbnail_url", fake_thumbnail)
-        row = asyncio.run(idx.map_index_item(item, object()))
+        row = asyncio.run(idx.map_index_item(item, _PublicMediaApi()))
         return row, calls
 
     def test_without_media_no_manifest_is_requested(self, monkeypatch):

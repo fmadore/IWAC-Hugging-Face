@@ -66,7 +66,7 @@ def _normalized_text(value) -> str:
     a re-wrapped OCR line is not mistaken for a changed text. A dash at a line
     end stays distinct from a dash before a space, because lemmatisation
     treats the two differently."""
-    if value is None or (isinstance(value, float) and pd.isna(value)):
+    if value is None or value is pd.NA or (isinstance(value, float) and pd.isna(value)):
         return ""
     return " ".join(_LINE_END_DASH.sub(_LINE_END_DASH_MARK, str(value)).split())
 

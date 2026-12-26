@@ -75,16 +75,22 @@ def normalize_authority_id(value) -> str:
 
 
 def outlet_keys(df: pd.DataFrame, *, scope_titles: bool = True) -> pd.Series:
-    """Outlet identity per row, one key per newspaper; NA when a row names none.
+    """Outlet identity per row, one key per newspaper or publisher; NA when none.
 
-    The key is the ``newspaper_ids`` value. A row without one takes the ID that
-    the same title carries elsewhere in the same country, if that is a single
-    ID, so a partly linked newspaper is not counted as two outlets. Otherwise
-    the key is the title, prefixed by the country unless ``scope_titles`` is
-    false (for callers that already group by country).
+    The key is the ``newspaper_ids`` value (or ``publisher_ids`` on subsets
+    without a ``newspaper`` column, such as ``references`` and ``audiovisual``).
+    A row without an ID takes the ID that the same title carries elsewhere in
+    the same country, if that is a single ID, so a partly linked outlet is not
+    counted as two. Otherwise the key is the title, prefixed by the country
+    unless ``scope_titles`` is false (for callers that already group by country).
     """
-    ids = series(df, "newspaper_ids").map(normalize_authority_id)
-    titles = series(df, "newspaper").map(string)
+    use_publisher = "newspaper" not in df and "newspaper_ids" not in df and (
+        "publisher" in df or "publisher_ids" in df
+    )
+    id_col = "publisher_ids" if use_publisher else "newspaper_ids"
+    title_col = "publisher" if use_publisher else "newspaper"
+    ids = series(df, id_col).map(normalize_authority_id)
+    titles = series(df, title_col).map(string)
     countries = series(df, "country").map(string)
     known: dict[tuple[str, str], set[str]] = {}
     for country, title, outlet in zip(countries, titles, ids):
@@ -142,6 +148,22 @@ def in_window(years: pd.Series, year_min=None, year_max=None) -> pd.Series:
     return keep.fillna(False).astype(bool)
 
 
+def _private_field_set(value) -> set[str]:
+    """Field names carried by ``private_fields`` (list, array, or CSV JSON list)."""
+    if isinstance(value, (list, tuple, np.ndarray)):
+        return {str(item) for item in value}
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, list):
+                return {str(item) for item in parsed}
+    return set()
+
+
 def source_link(row) -> str:
     """The row's ``iwac_url``, else the public item page built the same way the
     upload builds it (site slug and ``IWAC_PUBLIC_BASE_URL`` included): from
@@ -152,8 +174,7 @@ def source_link(row) -> str:
     url = string(row.get("iwac_url"))
     if url:
         return url
-    private = row.get("private_fields")
-    restricted = isinstance(private, (list, tuple, np.ndarray)) and "identifier" in list(private)
+    restricted = "identifier" in _private_field_set(row.get("private_fields"))
     identifier = "" if restricted else string(row.get("identifier"))
     return item_page_url(quote(string(row["o:id"]), safe=""), identifier)
 
@@ -412,6 +433,44 @@ def words(text: str) -> list[str]:
     if current:
         found.append("".join(current))
     return found
+
+
+def has_min_words(text: str, minimum: int) -> bool:
+    """Whether ``words(text)`` has at least *minimum* tokens, stopping early.
+
+    Long texts (articles, periodical issues) are checked on a short opening
+    prefix first, counting only words terminated before the slice boundary so a
+    straddling token is never split; only texts whose opening falls short scan
+    the full string.
+    """
+    if minimum <= 0:
+        return True
+    if not text:
+        return False
+
+    def _count(segment: str, *, complete_only: bool) -> int:
+        count = 0
+        in_word = False
+        for char in unicodedata.normalize("NFC", segment):
+            if char.isalnum() or (in_word and unicodedata.category(char).startswith("M")):
+                if not in_word:
+                    in_word = True
+                    if not complete_only:
+                        count += 1
+                        if count >= minimum:
+                            return count
+            elif in_word:
+                in_word = False
+                if complete_only:
+                    count += 1
+                    if count >= minimum:
+                        return count
+        return count
+
+    prefix_len = max(256, minimum * 64)
+    if len(text) > prefix_len and _count(text[:prefix_len], complete_only=True) >= minimum:
+        return True
+    return _count(text, complete_only=False) >= minimum
 
 
 def shingles(text: str, size=3) -> set[tuple[str, ...]]:

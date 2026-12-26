@@ -80,3 +80,21 @@ def test_csv_mirror_keeps_nullable_ints(mirror, tmp_path):
     lines = path.read_text(encoding="utf-8").splitlines()
     assert lines[1].endswith(",1995")  # not 1995.0
     assert lines[2].endswith(",")
+
+
+def test_switching_mirror_format_removes_stale_files(mirror, monkeypatch, tmp_path):
+    import pyarrow as pa
+    from datasets import Dataset
+
+    monkeypatch.setattr(mirror, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(mirror, "ALL_CONFIGS", ("articles",))
+    monkeypatch.setattr(mirror, "get_repo_revision", lambda *a, **k: "rev1")
+    ds = Dataset(pa.table({"o:id": ["1"], "title": ["hello"]}))
+    monkeypatch.setattr(mirror, "load_dataset", lambda *a, **k: ds)
+
+    assert mirror.main(dataset_id="owner/private", label="public", fmt="parquet") == 0
+    assert (tmp_path / "iwac_articles.parquet").exists()
+
+    assert mirror.main(dataset_id="owner/public", label="public", fmt="csv") == 0
+    assert (tmp_path / "iwac_articles.csv").exists()
+    assert not (tmp_path / "iwac_articles.parquet").exists()

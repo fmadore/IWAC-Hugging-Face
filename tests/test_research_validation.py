@@ -76,6 +76,43 @@ def test_parent_private_access_not_public_text(corpus):
     assert set(ledger.access) == {"restricted_item"}
 
 
+def test_coverage_uses_subset_embedding_and_publisher_outlets():
+    refs = pd.DataFrame({
+        "o:id": ["1", "2"],
+        "country": ["Benin", "Benin"],
+        "publisher": ["Press A", "Press A"],
+        "publisher_ids": ["50", "50"],
+        "language": ["Français", "Français"],
+        "pub_date": ["2000", "2001"],
+        "OCR": ["text", ""],
+        "OCR_is_public": [False, False],
+        "lemma_nostop": ["mot", ""],
+        "embedding_abstract": [[1.0, 0.0], None],
+        "lda_topic_id": [0, None],
+    })
+    cells, ledger, summary = coverage_report(refs, year_min=2000, year_max=2001, config="references")
+    assert summary["column_available"]["embedding_abstract"] is True
+    assert "embedding_OCR" not in summary["column_available"]
+    assert set(ledger["outlet_key"]) == {"50"}
+    assert summary["stable_outlets"] == 1
+    assert "publisher" in set(cells["dimension"])
+
+    pubs = pd.DataFrame({
+        "o:id": ["10"],
+        "country": ["Togo"],
+        "newspaper": ["Revue Islamique"],
+        "newspaper_ids": ["70"],
+        "language": ["Français"],
+        "pub_date": ["2010"],
+        "OCR": ["texte"],
+        "OCR_is_public": [True],
+        "embedding_tableOfContents": [[0.5, 0.5]],
+    })
+    _, _, pub_summary = coverage_report(pubs, year_min=2010, year_max=2010, config="publications")
+    assert pub_summary["column_available"]["embedding_tableOfContents"] is True
+    assert "embedding_OCR" not in pub_summary["column_available"]
+
+
 def test_stratified_sample_reproducible_blinded_and_weighted(corpus):
     models = latest_generation()
     for m in models:
@@ -390,6 +427,38 @@ def test_reprint_shingles_only_candidate_documents(corpus):
     assert pairs[["id_a", "id_b"]].values.tolist() == [["1", "2"]]
     # Documents 3 and 4 have no cosine neighbour, so their text is never shingled.
     assert summary["documents_shingled"] == 2
+
+
+def test_reprint_eligibility_short_circuits_without_full_corpus_tokenization(corpus, monkeypatch):
+    import unicodedata
+
+    from iwac_pipeline.analyses import _research, reprint_candidates as rc
+
+    samples = [
+        "",
+        "un deux",
+        "un deux trois",
+        unicodedata.normalize("NFD", "La mosquée célèbre"),
+        "بِسْمِ اللَّهِ الرَّحْمَٰنِ",
+        " " * 500 + "un deux trois",
+        "a" * 255 + "b",
+        "a" * 500 + " deux trois",
+    ]
+    for sample in samples:
+        for minimum in (0, 1, 2, 3, 4):
+            assert _research.has_min_words(sample, minimum) is (len(_research.words(sample)) >= minimum)
+
+    corpus = corpus.head(4).copy()
+    corpus["embedding_OCR"] = [[1., 0.], [1., 0.], [0., 1.], [-1., 0.]]
+    corpus.loc[0, "OCR"] = corpus.loc[1, "OCR"] = "Une association musulmane ouvre une école"
+    corpus.loc[2, "OCR"] = "Un troisième texte long " * 10
+    corpus.loc[3, "OCR"] = "Un quatrième texte long " * 10
+    tokenized = []
+    real_words = _research.words
+    monkeypatch.setattr(_research, "words", lambda text: tokenized.append(text) or real_words(text))
+    pairs, _, _ = rc.reprint_candidates(corpus, min_jaccard=.5)
+    assert pairs[["id_a", "id_b"]].values.tolist() == [["1", "2"]]
+    assert len(tokenized) == 2  # only candidate pair (1, 2), never rows 3 and 4
 
 
 BLOCK_PACKAGE = """

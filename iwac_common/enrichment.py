@@ -100,14 +100,17 @@ def compatible_rows(ds, column: str, inputs: Sequence[str], configuration: str) 
 
 
 def replace_string_columns(ds, columns: Mapping[str, Sequence[Any]]):
-    """Return ``ds`` with nullable string columns replaced or appended, in order."""
+    """Return ``ds`` with nullable string columns replaced in place or appended."""
     import pyarrow as pa
 
+    ordered = list(ds.column_names)
     for name, values in columns.items():
         if name in ds.column_names:
             ds = ds.remove_columns(name)
+        else:
+            ordered.append(name)
         ds = ds.add_column(name, pa.array(values, type=pa.string()))
-    return ds
+    return ds.select_columns(ordered) if ds.column_names != ordered else ds
 
 
 def set_provenance(ds, column: str, inputs: Sequence[str], configuration: str,
@@ -149,15 +152,16 @@ def changed_row_count(before, after, columns: Sequence[str]) -> int:
 
 
 def invalidate_columns(ds, columns: Sequence[str], changed: Sequence[bool]):
-    """Clear dependent outputs while retaining their declared Arrow types."""
+    """Clear dependent outputs in place while retaining their declared Arrow types."""
     import pyarrow as pa
 
     if not any(changed):
         return ds
+    ordered = list(ds.column_names)
     for column in columns:
         if column not in ds.column_names:
             continue
         values = [None if stale else value for value, stale in zip(ds[column], changed, strict=True)]
         arrow_type = ds.data.column(column).type
         ds = ds.remove_columns(column).add_column(column, pa.array(values, type=arrow_type))
-    return ds
+    return ds.select_columns(ordered) if ds.column_names != ordered else ds

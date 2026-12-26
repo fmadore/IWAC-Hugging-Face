@@ -167,6 +167,30 @@ def test_provenance_rejects_same_dimension_different_configuration():
     assert compatible_rows(ds, 'embedding_OCR', ['a', 'b'], 'new-model') == [False, False]
 
 
+def test_replace_and_invalidate_preserve_column_order():
+    from iwac_common.enrichment import invalidate_columns, replace_string_columns
+
+    ds = Dataset.from_dict({
+        "o:id": ["1"],
+        "OCR": ["texte"],
+        "lemma_text": ["ancien"],
+        "lemma_nostop": ["ancien"],
+        "lda_topic_id": [1],
+        "gpt_5_6_luna_polarite": ["Neutre"],
+    })
+    updated = replace_string_columns(
+        ds,
+        {"lemma_text": ["nouveau"], "lemma_nostop": ["nouveau"], "lemma_text_input_hash": ["h1"]},
+    )
+    assert updated.column_names == [
+        "o:id", "OCR", "lemma_text", "lemma_nostop", "lda_topic_id",
+        "gpt_5_6_luna_polarite", "lemma_text_input_hash",
+    ]
+    invalidated = invalidate_columns(updated, ["lda_topic_id"], [True])
+    assert invalidated.column_names == updated.column_names
+    assert invalidated["lda_topic_id"] == [None]
+
+
 def test_multilingual_byte_chunks_are_bounded_and_unicode_is_not_split():
     original = 'Éwé العربية جَامِعٌ ' * 1000
     chunks = text.chunk_text(original)
@@ -331,8 +355,7 @@ def test_related_item_configs_read_schema_embeddings_and_are_publishable():
         for source, derived in DERIVED_FROM[cfg].items():
             if embedding in derived:
                 assert "related_articles" in derived, (cfg, source)
-        if cfg != "publications":  # its rankings are not yet reviewed for publication
-            assert "related_articles" in allow[cfg]
+        assert "related_articles" in allow[cfg]
 
 
 def test_references_embed_abstracts_and_retire_full_text_vectors():

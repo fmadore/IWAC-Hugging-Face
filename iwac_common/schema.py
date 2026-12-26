@@ -77,7 +77,7 @@ SUBSETS: dict[str, SubsetDefinition] = {
         ("pub_year", "nb_mots", "lda_topic_id"),
     ),
     "audiovisual": SubsetDefinition(
-        "audiovisual", (38,), ("OCR",),
+        "audiovisual", (38,), ("OCR", "lemma_text", "lemma_nostop"),
         int_columns=(*_HIJRI, "pub_year", "duration_seconds", "nb_mots"),
     ),
     "documents": SubsetDefinition(
@@ -132,8 +132,8 @@ DERIVED_FROM: dict[str, dict[str, tuple[str, ...]]] = {
         "pub_date": _HIJRI,
     },
     "audiovisual": {
-        "OCR": _OCR_METRICS,
-        "language": _OCR_METRICS,
+        "OCR": (*_LEMMAS, *_OCR_METRICS),
+        "language": (*_LEMMAS, *_OCR_METRICS),
         "pub_date": _HIJRI,
     },
     "images": {
