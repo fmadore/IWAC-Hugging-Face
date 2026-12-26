@@ -41,9 +41,11 @@ from rich.table import Table
 from iwac_common.omeka_client import (
     OmekaApiClient,
     fetch_iiif_thumbnail_url,
+    fetch_primary_media_url,
     iiif_thumbnail_visible,
     item_page_url,
     item_page_url_for,
+    media_stats,
 )
 from iwac_common.field_mappers import (
     visibility_metadata,
@@ -120,12 +122,17 @@ async def map_index_item(item: Dict[str, Any], api: OmekaApiClient) -> Dict[str,
     """Transforme un item d'index Omeka en dict plat pour HF datasets."""
     
     # An item without media has no canvas, hence no manifest thumbnail.
+    # Check primary media visibility first so a private media resource sets
+    # _iwac_private_media before iiif_thumbnail_visible and visibility_metadata.
     thumbnail_url = ""
-    if item.get("o:primary_media") and iiif_thumbnail_visible(item):
-        # index has no iiif_manifest column: a failure restricts the thumbnail only.
-        thumbnail_url = await fetch_iiif_thumbnail_url(
-            item["o:id"], affected_fields=("thumbnail",), cache=getattr(api, "cache", None)
-        )
+    if item.get("o:primary_media"):
+        await fetch_primary_media_url(item, api, affected_fields=("thumbnail",))
+        media_failed = "thumbnail" in media_stats.failed_fields_by_item.get(str(item["o:id"]), ())
+        if not media_failed and iiif_thumbnail_visible(item):
+            # index has no iiif_manifest column: a failure restricts the thumbnail only.
+            thumbnail_url = await fetch_iiif_thumbnail_url(
+                item["o:id"], affected_fields=("thumbnail",), cache=getattr(api, "cache", None)
+            )
     # get_value (linked/URI values too) where images reads literals only;
     # unifying either way would change values for some value type.
     coordinates = get_value(item, "curation:coordinates")

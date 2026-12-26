@@ -11,7 +11,7 @@ import logging
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Tuple
 
 import numpy as np
 from gensim.corpora import Dictionary
@@ -449,11 +449,14 @@ def save_lda_model(
 def load_lda_model(
     model_dir: Path,
     logger: logging.Logger | None = None,
+    *,
+    verify: bool = True,
 ) -> Tuple[LdaModel, Dictionary, Tuple[Phraser, Phraser] | None]:
     """Load a previously saved LDA model, dictionary and optional phrasers."""
-    from .artifacts import resolve_bundle
+    if verify:
+        from .artifacts import resolve_bundle
 
-    model_dir, _ = resolve_bundle(model_dir)
+        model_dir, _ = resolve_bundle(model_dir)
     log = logger or logging.getLogger(__name__)
     model_path = model_dir / "lda_model"
     dict_path = model_dir / "dictionary"
@@ -479,7 +482,7 @@ def load_lda_model(
     return model, dictionary, phraser
 
 
-def _normalize_token(token: str) -> str:
+def _normalize_token(token: str, *, keep_apostrophe: bool = False) -> str:
     """Lowercase, strip accents, and treat ``_`` as a word separator.
 
     Phrase tokens arrive underscore-joined (``fête_tabaski``). Normalising
@@ -491,40 +494,68 @@ def _normalize_token(token: str) -> str:
     Hyphens and apostrophes inside a lemma (``sous-préfet``, ``jama'at``,
     ``côte-d'ivoire``) do not split it: the hyphen is kept and apostrophes
     of either kind are dropped, so ``jama'at`` and ``jama’at`` normalise
-    alike and a hyphenated lemma stays one word.
+    alike and a hyphenated lemma stays one word. With ``keep_apostrophe=True``
+    (used for stopword entries that carry an apostrophe, such as ``d'une`` or
+    ``n'est``), curly apostrophes fold to ``'`` and stay intact so they never
+    collapse into unrelated English words (``dune``, ``nest``).
     """
     if not token:
         return ""
-    t = token.lower().replace("_", " ")
+    t = token.lower().replace("_", " ").replace("’", "'")
     t = unicodedata.normalize("NFKD", t)
     t = "".join(ch for ch in t if not unicodedata.combining(ch))
-    t = "".join(ch for ch in t if ch.isalnum() or ch in {" ", "-"})
+    allowed = {" ", "-", "'"} if keep_apostrophe else {" ", "-"}
+    t = "".join(ch for ch in t if ch.isalnum() or ch in allowed)
     return " ".join(t.split())
+
+
+def _split_label_stopwords(words: Iterable[str]) -> Tuple[set[str], set[str]]:
+    """Return ``(normalised_plain, normalised_with_apostrophe)`` stopword sets.
+
+    Entries containing an apostrophe (French contractions such as ``d'une`` or
+    ``n'est``) are matched with apostrophes preserved so stripping ``'`` never
+    vetoes unrelated words (``dune``, ``nest``).
+    """
+    plain: set[str] = set()
+    apostrophe: set[str] = set()
+    for word in words:
+        if "'" in word or "’" in word:
+            norm = _normalize_token(word, keep_apostrophe=True)
+            if norm:
+                apostrophe.add(norm)
+        else:
+            norm = _normalize_token(word)
+            if norm:
+                plain.add(norm)
+    return plain, apostrophe
 
 
 # Stopwords normalised the same way, so underscore-joined entries
 # ("op_cit", "côte_ivoire") and accented ones still match.
-_ALL_LABEL_STOPWORDS_NORM = {
-    n for n in (_normalize_token(w) for w in _ALL_LABEL_STOPWORDS) if n
-}
-_LABEL_STOPWORDS_BY_LANGUAGE: Dict[str, set[str]] = {}
+_ALL_LABEL_STOPWORDS_NORM, _ALL_LABEL_APOSTROPHE_STOPWORDS_NORM = _split_label_stopwords(
+    _ALL_LABEL_STOPWORDS
+)
+_LABEL_STOPWORDS_BY_LANGUAGE: Dict[str, Tuple[set[str], set[str]]] = {}
+
+
+def _label_stopwords_for_language(language: str | None) -> Tuple[set[str], set[str]]:
+    """``(plain_norm, apostrophe_norm)`` label stopwords for one language."""
+    if not language:
+        return _ALL_LABEL_STOPWORDS_NORM, _ALL_LABEL_APOSTROPHE_STOPWORDS_NORM
+    if language not in _LABEL_STOPWORDS_BY_LANGUAGE:
+        words = LABEL_ONLY_STOPWORDS | POST_PHRASE_STOPWORDS | modeling_stopwords(language)
+        _LABEL_STOPWORDS_BY_LANGUAGE[language] = _split_label_stopwords(words)
+    return _LABEL_STOPWORDS_BY_LANGUAGE[language]
 
 
 def _label_stopwords_norm(language: str | None) -> set[str]:
-    """Label stopwords for one model language (normalised, cached).
+    """Plain normalised label stopwords for one model language (cached).
 
     The pre-phrase part honours ``LANGUAGE_PRE_PHRASE_EXEMPTIONS``: a word
     exempted for a language ("die" in English) must not be vetoed in that
     model's labels. Without a language, every set applies, as before.
     """
-    if not language:
-        return _ALL_LABEL_STOPWORDS_NORM
-    if language not in _LABEL_STOPWORDS_BY_LANGUAGE:
-        words = LABEL_ONLY_STOPWORDS | POST_PHRASE_STOPWORDS | modeling_stopwords(language)
-        _LABEL_STOPWORDS_BY_LANGUAGE[language] = {
-            n for n in (_normalize_token(w) for w in words) if n
-        }
-    return _LABEL_STOPWORDS_BY_LANGUAGE[language]
+    return _label_stopwords_for_language(language)[0]
 
 _ARTIFACT_LABEL_STOPWORDS_NORM = {
     n for n in (_normalize_token(w) for w in ARTIFACT_LABEL_STOPWORDS) if n
@@ -634,14 +665,18 @@ def get_topic_label(
         # Fetch more candidates than needed so we can filter and still fill top_n slots
         raw_words = model.show_topic(int(topic_id), topn=n_candidates)
 
-    stopwords_norm = _label_stopwords_norm(language)
+    stopwords_norm, apostrophe_stops = _label_stopwords_for_language(language)
     seen_norms: set[str] = set()
     candidates: List[Tuple[str, str]] = []  # (original, normalized)
     for word, _ in raw_words:
         w_norm = _normalize_token(word)
         if not w_norm:
             continue
-        if w_norm in stopwords_norm or _contains_artifact(w_norm):
+        if (
+            w_norm in stopwords_norm
+            or _normalize_token(word, keep_apostrophe=True) in apostrophe_stops
+            or _contains_artifact(w_norm)
+        ):
             continue
         if w_norm in seen_norms:
             continue

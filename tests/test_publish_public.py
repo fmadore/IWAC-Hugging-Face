@@ -69,6 +69,28 @@ class TestMaskContentColumns:
         assert cols == [] and kept == 0 and blanked == 0
         assert df.loc[0, "title"] == "photo"
 
+    def test_audiovisual_lemmas_are_masked_when_ocr_is_private(self):
+        from iwac_common.write_policy import prepare_public_projection
+
+        df = pd.DataFrame({
+            "o:id": ["1", "2"],
+            "item_is_public": [True, True],
+            "private_fields": [["OCR"], []],
+            "OCR_is_public": [False, True],
+            "OCR": ["private transcription", "public transcription"],
+            "lemma_text": ["private lemma", "public lemma"],
+            "lemma_nostop": ["private nostop", "public nostop"],
+        })
+        projected, excluded = prepare_public_projection(df, "audiovisual")
+        assert excluded == 0
+        assert projected.loc[0, "OCR"] == ""
+        assert projected.loc[0, "lemma_text"] == ""
+        assert projected.loc[0, "lemma_nostop"] == ""
+        assert projected.loc[1, "lemma_text"] == "public lemma"
+        cols, kept, blanked = pp.mask_content_columns(df.copy(), "audiovisual")
+        assert set(cols) == {"OCR", "lemma_text", "lemma_nostop"}
+        assert kept == 1 and blanked == 1
+
 
 class TestFindSuspectColumns:
     def test_long_object_column_flagged(self):
@@ -201,6 +223,26 @@ class TestLiveAllowlistFile:
             assert "descriptionAI_en" in cols, (
                 f"allowlist[{cfg}] has descriptionAI but not descriptionAI_en"
             )
+
+    def test_enrichment_stage_outputs_are_allowlisted_and_masked(self):
+        """Every subset accepted by a processing stage must align with
+        public_columns.json, CONTENT_COLUMNS, and DERIVED_FROM."""
+        import calculate_lexical_richness as lex
+        import lemmatize_update_hf as lemma
+        import related_articles as ra
+        from iwac_common.repos import CONTENT_COLUMNS, load_public_columns
+        from iwac_common.schema import DERIVED_FROM
+
+        allow = load_public_columns()
+        for cfg in lemma.OCR_SUBSETS:
+            assert {"lemma_text", "lemma_nostop"} <= set(CONTENT_COLUMNS[cfg]), cfg
+            assert {"lemma_text", "lemma_nostop"} <= allow[cfg], cfg
+            assert {"lemma_text", "lemma_nostop"} <= set(DERIVED_FROM[cfg]["OCR"]), cfg
+            assert {"lemma_text", "lemma_nostop"} <= set(DERIVED_FROM[cfg]["language"]), cfg
+        for cfg in lex.LEXICAL_SUBSETS:
+            assert set(lex.METRIC_COLUMNS) <= allow[cfg], cfg
+        for cfg in ra.CONFIG_SETTINGS:
+            assert "related_articles" in allow[cfg], cfg
 
 
 class TestSquashGuard:

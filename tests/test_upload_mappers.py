@@ -131,6 +131,46 @@ def test_primary_media_failure_preserves_all_dependent_pointers(mapped, monkeypa
     }
 
 
+def test_index_private_primary_media_hides_thumbnail_even_with_warm_cache(monkeypatch):
+    module = importlib.import_module(SCRIPT_TO_SUBSET["index"])
+    item = {**ITEM, "o:primary_media": {"@id": "https://example.test/api/media/77"}}
+
+    class _Cache:
+        async def get(self, key):
+            return {"thumbnail": "https://islam.zmo.de/files/cached.jpg"}
+
+        async def set(self, key, value):
+            pass
+
+    class _PrivateMediaApi(_Api):
+        cache = _Cache()
+
+        async def fetch_media_data(self, media_id):
+            return {"o:id": 77, "o:is_public": False, "o:original_url": "https://example.test/m.jpg"}
+
+    omeka_client.media_stats.reset()
+    row = asyncio.run(module.map_index_item(item, _PrivateMediaApi()))
+    assert row["thumbnail"] == ""
+    assert "thumbnail" in row["private_fields"]
+
+
+def test_index_primary_media_failure_records_thumbnail_guard(monkeypatch):
+    module = importlib.import_module(SCRIPT_TO_SUBSET["index"])
+    item = {**ITEM, "o:primary_media": {"@id": "https://example.test/api/media/77"}}
+    iiif_called = []
+
+    async def _unexpected_iiif(*args, **kwargs):
+        iiif_called.append(True)
+        return "https://islam.zmo.de/files/cached.jpg"
+
+    monkeypatch.setattr(module, "fetch_iiif_thumbnail_url", _unexpected_iiif)
+    omeka_client.media_stats.reset()
+    row = asyncio.run(module.map_index_item(item, _Api()))
+    assert row["thumbnail"] == ""
+    assert omeka_client.media_stats.failed_fields_by_item["501"] == {"thumbnail"}
+    assert iiif_called == []
+
+
 @pytest.mark.parametrize("subset", list(UPLOAD_MODULES))
 def test_item_urls_follow_the_configured_host(mapped, subset):
     # The fixture's "iwac-x-0000001" is not a real IWAC identifier, so the

@@ -191,6 +191,15 @@ def main(
             for entry in results:
                 os.replace(staging / entry["file"], DATA_DIR / entry["file"])
             os.replace(manifest_path, DATA_DIR / MANIFEST_NAME)
+            # Remove files left behind by a previous mirror in another format
+            # (e.g. private parquet files when switching to a public CSV mirror).
+            for entry in results:
+                for other_fmt in MIRROR_FORMATS:
+                    if other_fmt == fmt:
+                        continue
+                    stale = DATA_DIR / f"iwac_{entry['config']}.{other_fmt}"
+                    if stale.exists():
+                        stale.unlink()
     except Exception as exc:  # noqa: BLE001
         console.print(Panel(
             f"[bold red]Mirror refresh aborted[/bold red]\n\n{exc}\n\n"

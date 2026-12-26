@@ -19,6 +19,9 @@ def test_review_sheet_links_use_the_public_site_slug(monkeypatch):
     assert source_link(row).endswith("/afrique_ouest/item/iwac-article-0000123")
     row["private_fields"] = ["identifier"]
     assert source_link(row).endswith("/afrique_ouest/item/42")
+    # CSV mirrors serialise private_fields as a JSON list string.
+    row["private_fields"] = '["identifier", "pub_date"]'
+    assert source_link(row).endswith("/afrique_ouest/item/42")
 
 
 def test_tqdm_is_not_a_direct_dependency():
@@ -79,3 +82,39 @@ def test_conftest_refuses_an_install_from_another_checkout(tmp_path):
     require_own_checkout(tmp_path, packages=("iwac_pipeline.not_installed",))
     with pytest.raises(pytest.UsageError, match="not from this checkout"):
         require_own_checkout(tmp_path)
+
+
+def test_normalized_text_handles_pd_na():
+    import pandas as pd
+    from iwac_common.hub_merge import _normalized_text
+
+    assert _normalized_text(pd.NA) == ""
+    assert _normalized_text(None) == ""
+    assert _normalized_text(float("nan")) == ""
+
+
+def test_lda_confirm_overwrite_cancels_cleanly_on_eof(monkeypatch):
+    import logging
+    from types import SimpleNamespace
+    from datasets import Dataset
+    from iwac_pipeline.processing.lda_topic_modeling import lda_topic_modeling as cli
+
+    ds = Dataset.from_dict({"o:id": ["1"], "lda_topic_id": [0]})
+    monkeypatch.setattr("builtins.input", lambda _: (_ for _ in ()).throw(EOFError))
+    assert cli.confirm_overwrite(ds, SimpleNamespace(yes=False), logging.getLogger(__name__)) is False
+
+
+def test_frozen_model_load_verifies_bundle_only_once(monkeypatch, tmp_path):
+    from iwac_pipeline.processing.lda_topic_modeling import artifacts, frozen, modeling
+
+    (tmp_path / "lda_model").write_text("", encoding="utf-8")
+    (tmp_path / "dictionary").write_text("", encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(frozen, "resolve_bundle", lambda p: calls.append(("frozen", p)) or (tmp_path, "id"))
+    monkeypatch.setattr(artifacts, "resolve_bundle", lambda p: calls.append(("artifacts", p)) or (tmp_path, "id"))
+    pre = artifacts.frozen_preprocessing(set(), "Français", None)
+    monkeypatch.setattr(frozen, "load_preprocessing", lambda p, allow_legacy=False: (pre, {}))
+    monkeypatch.setattr(modeling.LdaModel, "load", lambda path: type("M", (), {"num_topics": 2})())
+    monkeypatch.setattr(modeling.Dictionary, "load", lambda path: object())
+    frozen.FrozenModel.load(tmp_path)
+    assert calls == [("frozen", tmp_path)]
