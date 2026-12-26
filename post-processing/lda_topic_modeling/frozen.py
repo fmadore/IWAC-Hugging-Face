@@ -54,7 +54,7 @@ class FrozenModel:
         """Resolve, verify and load a model root or bundle directory."""
         model_dir, artifact_id = resolve_bundle(Path(path))
         preprocessing, params = load_preprocessing(model_dir, allow_legacy=allow_legacy)
-        lda_model, dictionary, phraser = load_lda_model(model_dir, logger)
+        lda_model, dictionary, phraser = load_lda_model(model_dir, logger, verify=False)
         labels = {int(k): v for k, v in params.get("topic_labels", {}).items()} or None
         return cls(lda_model, dictionary, phraser, preprocessing,
                    effective_model_identity(artifact_id, preprocessing), model_dir, labels, params)

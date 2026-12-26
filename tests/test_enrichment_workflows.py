@@ -355,8 +355,7 @@ def test_related_item_configs_read_schema_embeddings_and_are_publishable():
         for source, derived in DERIVED_FROM[cfg].items():
             if embedding in derived:
                 assert "related_articles" in derived, (cfg, source)
-        if cfg != "publications":  # its rankings are not yet reviewed for publication
-            assert "related_articles" in allow[cfg]
+        assert "related_articles" in allow[cfg]
 
 
 def test_references_embed_abstracts_and_retire_full_text_vectors():

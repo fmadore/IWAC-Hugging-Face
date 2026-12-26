@@ -129,7 +129,7 @@ from iwac_common.paths import sha256_file, workspace_root  # noqa: E402
 # Same .env resolution as every other stage (honours IWAC_ENV_FILE).
 load_environment()
 
-console = Console(force_terminal=True)
+console = Console()
 
 
 # ── Helpers ─────────────────────────────────────────────────────────
@@ -746,7 +746,7 @@ def confirm_overwrite(ds, args, logger) -> bool:
         return True
     try:
         confirm = input("Continue and overwrite? (y/N): ").strip().lower()
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         logger.info("\nCancelled.")
         return False
     if confirm not in ("y", "yes", "o", "oui"):

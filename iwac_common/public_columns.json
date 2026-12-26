@@ -2,9 +2,9 @@
   "_readme": [
     "Per-subset allowlist of columns that publish_public.py may project to the",
     "PUBLIC dataset. Seeded from the live private-repo schema (2026-07-13).",
-    "publish_public.py ABORTS on any column not listed here (and not in",
-    "CONTENT_COLUMNS, which are masked per row) — a new pipeline column must be",
-    "reviewed and added, either by editing this file or via",
+    "publish_public.py ABORTS on any column not listed here (including",
+    "CONTENT_COLUMNS, which must be listed here and are masked per row) — a",
+    "new pipeline column must be reviewed and added, either by editing this",
     "publish_public.py --approve-columns col1,col2. Never add a column that can",
     "contain the private full text of a non-public item."
   ],

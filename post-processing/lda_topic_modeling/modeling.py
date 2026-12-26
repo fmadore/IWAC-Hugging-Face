@@ -449,11 +449,14 @@ def save_lda_model(
 def load_lda_model(
     model_dir: Path,
     logger: logging.Logger | None = None,
+    *,
+    verify: bool = True,
 ) -> Tuple[LdaModel, Dictionary, Tuple[Phraser, Phraser] | None]:
     """Load a previously saved LDA model, dictionary and optional phrasers."""
-    from .artifacts import resolve_bundle
+    if verify:
+        from .artifacts import resolve_bundle
 
-    model_dir, _ = resolve_bundle(model_dir)
+        model_dir, _ = resolve_bundle(model_dir)
     log = logger or logging.getLogger(__name__)
     model_path = model_dir / "lda_model"
     dict_path = model_dir / "dictionary"
