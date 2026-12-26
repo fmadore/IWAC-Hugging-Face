@@ -167,6 +167,10 @@
     "source",
     "OCR",
     "nb_mots",
+    "Richesse_Lexicale_OCR",
+    "Lisibilite_OCR",
+    "lemma_text",
+    "lemma_nostop",
     "OCR_is_public"
   ],
   "documents": [
@@ -203,6 +207,8 @@
     "rights",
     "OCR",
     "nb_mots",
+    "Richesse_Lexicale_OCR",
+    "Lisibilite_OCR",
     "lemma_text",
     "lemma_nostop",
     "embedding_OCR",
@@ -310,6 +316,8 @@
     "source",
     "OCR",
     "nb_mots",
+    "Richesse_Lexicale_OCR",
+    "Lisibilite_OCR",
     "lemma_text",
     "lemma_nostop",
     "OCR_is_public",
@@ -317,7 +325,8 @@
     "lda_topic_prob",
     "lda_topic_label",
     "lda_topic_topk",
-    "lda_model_name"
+    "lda_model_name",
+    "related_articles"
   ],
   "references": [
     "o:id",
@@ -364,6 +373,8 @@
     "OCR",
     "OCR_is_public",
     "nb_mots",
+    "Richesse_Lexicale_OCR",
+    "Lisibilite_OCR",
     "country",
     "embedding_abstract",
     "lda_topic_id",
