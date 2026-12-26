@@ -429,6 +429,38 @@ def test_reprint_shingles_only_candidate_documents(corpus):
     assert summary["documents_shingled"] == 2
 
 
+def test_reprint_eligibility_short_circuits_without_full_corpus_tokenization(corpus, monkeypatch):
+    import unicodedata
+
+    from iwac_pipeline.analyses import _research, reprint_candidates as rc
+
+    samples = [
+        "",
+        "un deux",
+        "un deux trois",
+        unicodedata.normalize("NFD", "La mosquée célèbre"),
+        "بِسْمِ اللَّهِ الرَّحْمَٰنِ",
+        " " * 500 + "un deux trois",
+        "a" * 255 + "b",
+        "a" * 500 + " deux trois",
+    ]
+    for sample in samples:
+        for minimum in (0, 1, 2, 3, 4):
+            assert _research.has_min_words(sample, minimum) is (len(_research.words(sample)) >= minimum)
+
+    corpus = corpus.head(4).copy()
+    corpus["embedding_OCR"] = [[1., 0.], [1., 0.], [0., 1.], [-1., 0.]]
+    corpus.loc[0, "OCR"] = corpus.loc[1, "OCR"] = "Une association musulmane ouvre une école"
+    corpus.loc[2, "OCR"] = "Un troisième texte long " * 10
+    corpus.loc[3, "OCR"] = "Un quatrième texte long " * 10
+    tokenized = []
+    real_words = _research.words
+    monkeypatch.setattr(_research, "words", lambda text: tokenized.append(text) or real_words(text))
+    pairs, _, _ = rc.reprint_candidates(corpus, min_jaccard=.5)
+    assert pairs[["id_a", "id_b"]].values.tolist() == [["1", "2"]]
+    assert len(tokenized) == 2  # only candidate pair (1, 2), never rows 3 and 4
+
+
 BLOCK_PACKAGE = """
 import pathlib, runpy, sys
 class Block:

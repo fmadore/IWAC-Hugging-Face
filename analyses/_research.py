@@ -435,6 +435,44 @@ def words(text: str) -> list[str]:
     return found
 
 
+def has_min_words(text: str, minimum: int) -> bool:
+    """Whether ``words(text)`` has at least *minimum* tokens, stopping early.
+
+    Long texts (articles, periodical issues) are checked on a short opening
+    prefix first, counting only words terminated before the slice boundary so a
+    straddling token is never split; only texts whose opening falls short scan
+    the full string.
+    """
+    if minimum <= 0:
+        return True
+    if not text:
+        return False
+
+    def _count(segment: str, *, complete_only: bool) -> int:
+        count = 0
+        in_word = False
+        for char in unicodedata.normalize("NFC", segment):
+            if char.isalnum() or (in_word and unicodedata.category(char).startswith("M")):
+                if not in_word:
+                    in_word = True
+                    if not complete_only:
+                        count += 1
+                        if count >= minimum:
+                            return count
+            elif in_word:
+                in_word = False
+                if complete_only:
+                    count += 1
+                    if count >= minimum:
+                        return count
+        return count
+
+    prefix_len = max(256, minimum * 64)
+    if len(text) > prefix_len and _count(text[:prefix_len], complete_only=True) >= minimum:
+        return True
+    return _count(text, complete_only=False) >= minimum
+
+
 def shingles(text: str, size=3) -> set[tuple[str, ...]]:
     tokens = words(text)
     return {tuple(tokens[i:i + size]) for i in range(len(tokens) - size + 1)}
