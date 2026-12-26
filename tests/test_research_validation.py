@@ -76,6 +76,43 @@ def test_parent_private_access_not_public_text(corpus):
     assert set(ledger.access) == {"restricted_item"}
 
 
+def test_coverage_uses_subset_embedding_and_publisher_outlets():
+    refs = pd.DataFrame({
+        "o:id": ["1", "2"],
+        "country": ["Benin", "Benin"],
+        "publisher": ["Press A", "Press A"],
+        "publisher_ids": ["50", "50"],
+        "language": ["Français", "Français"],
+        "pub_date": ["2000", "2001"],
+        "OCR": ["text", ""],
+        "OCR_is_public": [False, False],
+        "lemma_nostop": ["mot", ""],
+        "embedding_abstract": [[1.0, 0.0], None],
+        "lda_topic_id": [0, None],
+    })
+    cells, ledger, summary = coverage_report(refs, year_min=2000, year_max=2001, config="references")
+    assert summary["column_available"]["embedding_abstract"] is True
+    assert "embedding_OCR" not in summary["column_available"]
+    assert set(ledger["outlet_key"]) == {"50"}
+    assert summary["stable_outlets"] == 1
+    assert "publisher" in set(cells["dimension"])
+
+    pubs = pd.DataFrame({
+        "o:id": ["10"],
+        "country": ["Togo"],
+        "newspaper": ["Revue Islamique"],
+        "newspaper_ids": ["70"],
+        "language": ["Français"],
+        "pub_date": ["2010"],
+        "OCR": ["texte"],
+        "OCR_is_public": [True],
+        "embedding_tableOfContents": [[0.5, 0.5]],
+    })
+    _, _, pub_summary = coverage_report(pubs, year_min=2010, year_max=2010, config="publications")
+    assert pub_summary["column_available"]["embedding_tableOfContents"] is True
+    assert "embedding_OCR" not in pub_summary["column_available"]
+
+
 def test_stratified_sample_reproducible_blinded_and_weighted(corpus):
     models = latest_generation()
     for m in models:

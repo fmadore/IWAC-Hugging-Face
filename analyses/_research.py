@@ -75,16 +75,22 @@ def normalize_authority_id(value) -> str:
 
 
 def outlet_keys(df: pd.DataFrame, *, scope_titles: bool = True) -> pd.Series:
-    """Outlet identity per row, one key per newspaper; NA when a row names none.
+    """Outlet identity per row, one key per newspaper or publisher; NA when none.
 
-    The key is the ``newspaper_ids`` value. A row without one takes the ID that
-    the same title carries elsewhere in the same country, if that is a single
-    ID, so a partly linked newspaper is not counted as two outlets. Otherwise
-    the key is the title, prefixed by the country unless ``scope_titles`` is
-    false (for callers that already group by country).
+    The key is the ``newspaper_ids`` value (or ``publisher_ids`` on subsets
+    without a ``newspaper`` column, such as ``references`` and ``audiovisual``).
+    A row without an ID takes the ID that the same title carries elsewhere in
+    the same country, if that is a single ID, so a partly linked outlet is not
+    counted as two. Otherwise the key is the title, prefixed by the country
+    unless ``scope_titles`` is false (for callers that already group by country).
     """
-    ids = series(df, "newspaper_ids").map(normalize_authority_id)
-    titles = series(df, "newspaper").map(string)
+    use_publisher = "newspaper" not in df and "newspaper_ids" not in df and (
+        "publisher" in df or "publisher_ids" in df
+    )
+    id_col = "publisher_ids" if use_publisher else "newspaper_ids"
+    title_col = "publisher" if use_publisher else "newspaper"
+    ids = series(df, id_col).map(normalize_authority_id)
+    titles = series(df, title_col).map(string)
     countries = series(df, "country").map(string)
     known: dict[tuple[str, str], set[str]] = {}
     for country, title, outlet in zip(countries, titles, ids):
