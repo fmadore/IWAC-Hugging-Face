@@ -184,6 +184,28 @@ def test_prediction_without_push_still_exports(hub):
     assert len(list((hub.workspace / "lda_model" / "predictions").glob("*/doc_topics.parquet"))) == 2
 
 
+def test_noop_predict_skips_hub_push_and_records_unpushed(hub):
+    hub.run("articles", "fit", *FAST)
+    assert len(hub.pushes) == 1
+    hub.run("articles", "predict")
+    assert len(hub.pushes) == 1
+    runs = sorted((hub.workspace / "lda_model" / "predictions").iterdir())
+    assert len(runs) == 2
+    manifest = json.loads((runs[-1] / "lda_topic_modeling.manifest.json").read_text(encoding="utf-8"))
+    assert manifest["inputs"]["pushed"] is False
+    assert manifest["inputs"]["changed_rows"] == 0
+
+
+def test_failed_push_records_pushed_false_in_manifest(hub, monkeypatch):
+    monkeypatch.setattr(cli, "push_dataset", lambda *a, **k: False)
+    monkeypatch.setattr(sys, "argv", ["lda", "--repo", "test/repo", "--yes", "--config", "articles",
+                                      "--mode", "fit", *FAST])
+    assert cli.main() == 1
+    run = next((hub.workspace / "lda_model" / "predictions").iterdir())
+    manifest = json.loads((run / "lda_topic_modeling.manifest.json").read_text(encoding="utf-8"))
+    assert manifest["inputs"]["pushed"] is False
+
+
 @pytest.mark.parametrize("flag", ["--topic-label-words", "--max-documents"])
 def test_prediction_rejects_fit_settings(hub, flag):
     hub.run("articles", "fit", *FAST)

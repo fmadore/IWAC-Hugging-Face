@@ -122,6 +122,7 @@ from iwac_pipeline.processing.lda_topic_modeling.frozen import (  # noqa: E402
     EVIDENCE_COL, MODEL_NAME_COL, NEW_COLUMNS, TEXT_COLUMN, THETA_COL, TOPIC_ID_COL, TOPIC_LABEL_COL,
     TOPIC_PROB_COL, TOPIC_TOPK_COL, FrozenModel,
 )
+from iwac_common.enrichment import changed_row_count  # noqa: E402
 from iwac_common.hub import load_hub_columns  # noqa: E402
 from iwac_common.paths import sha256_file, workspace_root  # noqa: E402
 
@@ -1214,6 +1215,17 @@ def export_prediction_run(ds_processed, args, settings: RunSettings, model: Froz
         for tid, count in counts.most_common(10):
             logger.info(f"  Topic {tid}: {model.topic_labels[tid]} ({count} docs)")
 
+    ds_processed = ds_processed.remove_columns(
+        [c for c in (THETA_COL, EVIDENCE_COL) if c in ds_processed.column_names]
+    )
+    ds_processed = _reorder_columns(ds_processed, logger)
+    stats = {"processed": processed, "skipped": skipped, "suppressed": suppressed, "excluded": excluded,
+             "guarded": guarded}
+    return ds_processed, stats, run_dir
+
+
+def _write_prediction_manifest(run_dir: Path, args, settings: RunSettings, model: FrozenModel,
+                               source_revision, *, pushed: bool, changed_rows: int) -> None:
     write_run_manifest(
         run_dir, script="lda_topic_modeling", repo_id=settings.repo_id,
         revision=source_revision, args=args,
@@ -1222,16 +1234,10 @@ def export_prediction_run(ds_processed, args, settings: RunSettings, model: Froz
                 "min_vocab_tokens": settings.min_predict_tokens,
                 "topic_model_exclusions": dict(sorted(settings.exclusions.registry.items())),
                 "language_guard_exclusions": dict(sorted(settings.exclusions.guard.items())),
-                "pushed": settings.push, **({"trial": settings.trial} if settings.trial else {})},
+                "pushed": pushed, "changed_rows": changed_rows,
+                **({"trial": settings.trial} if settings.trial else {})},
         outputs=list(run_dir.glob("*.parquet")) + list(run_dir.glob("*.csv")) + list(run_dir.glob("*.metadata.json")),
     )
-    ds_processed = ds_processed.remove_columns(
-        [c for c in (THETA_COL, EVIDENCE_COL) if c in ds_processed.column_names]
-    )
-    ds_processed = _reorder_columns(ds_processed, logger)
-    stats = {"processed": processed, "skipped": skipped, "suppressed": suppressed, "excluded": excluded,
-             "guarded": guarded}
-    return ds_processed, stats
 
 
 def _reorder_columns(ds_processed, logger):
@@ -1250,11 +1256,16 @@ def _reorder_columns(ds_processed, logger):
     return ds_processed.select_columns(ordered)
 
 
-def push_predictions(ds_processed, args, settings: RunSettings, model: FrozenModel,
-                     token, source_revision, logger) -> bool:
+def push_predictions(ds_before, ds_processed, args, settings: RunSettings, model: FrozenModel,
+                     token, source_revision, logger) -> tuple[bool, bool, int]:
+    """Push changed LDA columns to the Hub; return ``(ok, pushed, changed_rows)``."""
+    changed = changed_row_count(ds_before, ds_processed, NEW_COLUMNS)
     if not settings.push:
         console.print("[blue]ℹ[/blue] Nothing pushed (--no-push, or --max-documents which implies it).")
-        return True
+        return True, False, changed
+    if changed == 0:
+        console.print("[blue]ℹ[/blue] No LDA topic values changed; nothing pushed.")
+        return True, False, 0
     logger.info("Pushing dataset to Hub...")
     registry, guard = settings.exclusions.registry, settings.exclusions.guard
     ok = push_dataset(
@@ -1274,14 +1285,23 @@ def push_predictions(ds_processed, args, settings: RunSettings, model: FrozenMod
     )
     if ok:
         logger.info("Dataset saved successfully.")
-    return bool(ok)
+        return True, True, changed
+    if settings.mode == "fit":
+        lang_flag = f" --language {settings.language}" if settings.language != "Français" else ""
+        logger.error(
+            "Hub push failed after publishing the local model bundle; retry pushing with: "
+            f"iwac-process lda --mode predict --config {settings.config_name}{lang_flag}"
+        )
+    return False, False, changed
 
 
-def print_summary(ds, args, settings: RunSettings, model: FrozenModel, stats: dict) -> None:
+def print_summary(ds, args, settings: RunSettings, model: FrozenModel, stats: dict,
+                  *, pushed: bool | None = None) -> None:
+    was_pushed = settings.push if pushed is None else pushed
     table = Table(title="LDA Topic Modeling Summary", box=box.ROUNDED)
     table.add_column("Parameter", style="cyan")
     table.add_column("Value", style="green")
-    table.add_row("Columns added" if settings.push else "Columns computed (not pushed)", ", ".join(NEW_COLUMNS))
+    table.add_row("Columns added" if was_pushed else "Columns computed (not pushed)", ", ".join(NEW_COLUMNS))
     table.add_row("Method", "LDA (gensim)")
     table.add_row("Language", settings.language)
     table.add_row("Chunk words", str(settings.chunk_words) if settings.chunk_words else "— (whole documents)")
@@ -1360,10 +1380,16 @@ def main() -> int:
 
     ds_processed = predict_dataset(ds, args, settings, model, logger)
     logger.info("Prediction complete.")
-    ds_processed, stats = export_prediction_run(ds_processed, args, settings, model, source_revision, logger)
-    if not push_predictions(ds_processed, args, settings, model, token, source_revision, logger):
+    ds_processed, stats, run_dir = export_prediction_run(ds_processed, args, settings, model, source_revision, logger)
+    ok, pushed, changed_rows = push_predictions(
+        ds, ds_processed, args, settings, model, token, source_revision, logger
+    )
+    _write_prediction_manifest(
+        run_dir, args, settings, model, source_revision, pushed=pushed, changed_rows=changed_rows
+    )
+    if not ok:
         return 1
-    print_summary(ds, args, settings, model, stats)
+    print_summary(ds, args, settings, model, stats, pushed=pushed)
     return 0
 
 
