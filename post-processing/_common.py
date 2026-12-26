@@ -181,12 +181,38 @@ def _read_local_mirror(path: Path, columns: Optional[List[str]]):
     # Ids and dates are text: inferred as numbers, a column of year-only dates
     # or single ids holding one blank would read back as "1995.0".
     text = [c for c in header if c in ("o:id", "pub_date") or c.endswith("_ids")]
-    return pd.read_csv(
+    frame = pd.read_csv(
         path,
         usecols=[c for c in header if c in set(columns)] if columns else None,
         dtype=dict.fromkeys(text, str),
         low_memory=False,
     )
+    if "private_fields" in frame.columns:
+        import json
+
+        def _parse_private_fields(value):
+            if value is None or (isinstance(value, float) and pd.isna(value)):
+                return []
+            if isinstance(value, str):
+                stripped = value.strip()
+                if not stripped:
+                    return []
+                if stripped.startswith("["):
+                    try:
+                        parsed = json.loads(stripped)
+                    except ValueError:
+                        return value
+                    if isinstance(parsed, list):
+                        return parsed
+            return value
+
+        # Explicit object dtype: pandas 3 string columns cannot hold Python lists.
+        frame["private_fields"] = pd.Series(
+            [_parse_private_fields(v) for v in frame["private_fields"].tolist()],
+            index=frame.index,
+            dtype=object,
+        )
+    return frame
 
 
 def load_subset_dataframe(

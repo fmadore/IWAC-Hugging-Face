@@ -142,6 +142,22 @@ def in_window(years: pd.Series, year_min=None, year_max=None) -> pd.Series:
     return keep.fillna(False).astype(bool)
 
 
+def _private_field_set(value) -> set[str]:
+    """Field names carried by ``private_fields`` (list, array, or CSV JSON list)."""
+    if isinstance(value, (list, tuple, np.ndarray)):
+        return {str(item) for item in value}
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, list):
+                return {str(item) for item in parsed}
+    return set()
+
+
 def source_link(row) -> str:
     """The row's ``iwac_url``, else the public item page built the same way the
     upload builds it (site slug and ``IWAC_PUBLIC_BASE_URL`` included): from
@@ -152,8 +168,7 @@ def source_link(row) -> str:
     url = string(row.get("iwac_url"))
     if url:
         return url
-    private = row.get("private_fields")
-    restricted = isinstance(private, (list, tuple, np.ndarray)) and "identifier" in list(private)
+    restricted = "identifier" in _private_field_set(row.get("private_fields"))
     identifier = "" if restricted else string(row.get("identifier"))
     return item_page_url(quote(string(row["o:id"]), safe=""), identifier)
 

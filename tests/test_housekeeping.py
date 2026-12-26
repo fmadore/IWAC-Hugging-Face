@@ -19,6 +19,9 @@ def test_review_sheet_links_use_the_public_site_slug(monkeypatch):
     assert source_link(row).endswith("/afrique_ouest/item/iwac-article-0000123")
     row["private_fields"] = ["identifier"]
     assert source_link(row).endswith("/afrique_ouest/item/42")
+    # CSV mirrors serialise private_fields as a JSON list string.
+    row["private_fields"] = '["identifier", "pub_date"]'
+    assert source_link(row).endswith("/afrique_ouest/item/42")
 
 
 def test_tqdm_is_not_a_direct_dependency():
