@@ -148,6 +148,26 @@ def test_legacy_labels_match_the_saved_ones(hub):
     assert hub.run("articles", "predict", *root)["lda_topic_label"] == before
 
 
+def test_legacy_labels_pass_model_language_to_get_topic_label(monkeypatch):
+    from types import SimpleNamespace
+
+    seen = []
+    monkeypatch.setattr(cli, "compute_corpus_word_probs", lambda dictionary: None)
+    monkeypatch.setattr(
+        cli, "get_topic_label",
+        lambda lda_model, tid, **kwargs: seen.append(kwargs.get("language")) or f"T{tid}",
+    )
+    fake_model = SimpleNamespace(
+        lda_model=object(),
+        dictionary=object(),
+        num_topics=2,
+        params={},
+        preprocessing={"language": "Anglais"},
+    )
+    assert cli._legacy_labels(fake_model, cli.logging.getLogger(__name__)) == {0: "T0", 1: "T1"}
+    assert seen == ["Anglais", "Anglais"]
+
+
 # ── Trials ─────────────────────────────────────────────────────────
 
 

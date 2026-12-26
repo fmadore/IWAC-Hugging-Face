@@ -676,8 +676,14 @@ def _legacy_labels(model: FrozenModel, logger) -> dict[int, str]:
     if word_probs is None and lambda_relevance is not None:
         logger.warning("Dictionary has no collection frequencies; falling back to pure top-probability labels.")
         lambda_relevance = None
-    return {tid: get_topic_label(model.lda_model, tid, lambda_relevance=lambda_relevance, word_probs=word_probs)
-            for tid in range(model.num_topics)}
+    language = model.preprocessing.get("language")
+    return {
+        tid: get_topic_label(
+            model.lda_model, tid, lambda_relevance=lambda_relevance,
+            word_probs=word_probs, language=language,
+        )
+        for tid in range(model.num_topics)
+    }
 
 
 def _log_settings(settings: RunSettings, logger) -> None:
