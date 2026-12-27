@@ -5,8 +5,8 @@ aiofiles>=25.1.0,<26
 python-dotenv>=1.2.4,<2
 rich>=15.0.0,<16
 pandas>=3.1.2,<4
-pyarrow>=26.0.0,<27
+pyarrow>=27.0.0,<28
 datasets>=5.1.0,<6
-huggingface_hub[hf_xet]>=2.6.0,<3
+huggingface_hub[hf_xet]>=2.8.0,<3
 # The NumPy ABI and Python floor are deliberately bounded.
 numpy>=2.5.4,<2.6
