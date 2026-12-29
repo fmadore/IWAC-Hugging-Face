@@ -9,7 +9,7 @@ takes, plus the ordering assumption that made the pipe-join look safe.
 
 import pytest
 
-from iwac_common.field_mappers import get_value, get_value_by_language, parse_pub_date
+from iwac_common.field_mappers import get_rights_label, get_value, get_value_by_language, parse_pub_date
 
 FIELD = "bibo:shortDescription"
 
@@ -313,3 +313,15 @@ class TestExternalIds:
         ]}
         # references carries no orcid column; only identifier is restricted.
         assert visibility_metadata(item, "references")["private_fields"] == ["identifier"]
+
+
+class TestRightsLabel:
+    URI = "https://rightsstatements.org/vocab/InC/1.0/"
+
+    def test_label_wins_over_uri(self):
+        item = {"dcterms:rights": [{"type": "uri", "@id": self.URI, "o:label": "In Copyright"}]}
+        assert get_rights_label(item) == "In Copyright"
+
+    def test_uri_when_the_record_has_no_label(self):
+        item = {"dcterms:rights": [{"type": "uri", "@id": self.URI, "o:label": None}]}
+        assert get_rights_label(item) == self.URI

@@ -60,7 +60,11 @@ YOUTUBE_ITEM = {
     "dcterms:medium": [{"display_title": "Vidéo sur le web"}],
     "dcterms:spatial": [{"display_title": "Burkina Faso"}],
     "dcterms:rights": [
-        {"@id": "http://rightsstatements.org/vocab/InC/1.0/", "o:label": "In Copyright"}
+        {
+            "type": "uri",
+            "@id": "https://rightsstatements.org/vocab/InC/1.0/",
+            "o:label": "In Copyright",
+        }
     ],
     "dcterms:language": [{"display_title": "Français"}, {"display_title": "Mooré"}],
     "dcterms:contributor": [{"display_title": "Frédérick Madore"}],
@@ -87,7 +91,8 @@ DEPOSITED_ITEM = {
     "dcterms:spatial": [{"display_title": "Nigéria"}, {"display_title": "Zaria"}],
     "dcterms:rights": [
         {
-            "@id": "http://rightsstatements.org/vocab/InC-RUU/1.0/",
+            "type": "uri",
+            "@id": "https://rightsstatements.org/vocab/InC-RUU/1.0/",
             "o:label": "In Copyright - Rights-Holder(s) Unlocatable or Unidentifiable",
         }
     ],

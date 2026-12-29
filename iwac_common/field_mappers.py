@@ -266,8 +266,10 @@ def get_iwac_identifier(
 
 
 def get_rights_label(item: Dict[str, Any], field: str = "dcterms:rights") -> str:
-    """Rights statements carry a human ``o:label`` beside the ``@id`` URI;
-    prefer the label, fall back to the URI, then to ``@value``."""
+    """Rights statements are plain ``uri`` values with a human ``o:label``
+    beside the ``@id``; prefer the label, fall back to the URI, then to
+    ``@value``. Omeka does not fill the label in, so a record saved without
+    one exports its URI."""
     if field not in item or item[field] is None:
         return ""
     val = item[field]
