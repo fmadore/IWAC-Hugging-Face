@@ -284,6 +284,26 @@ def get_rights_label(item: Dict[str, Any], field: str = "dcterms:rights") -> str
     return "|".join(filter(None, parts))
 
 
+def get_rights_columns(item: Dict[str, Any]) -> Dict[str, str]:
+    """The rights columns every content subset carries, in card order.
+
+    ``rights_uri`` is the value to filter on, ``rights`` its label, and
+    ``license_uri`` the Creative Commons licence a few records declare. Only
+    http(s) targets count: a free-text statement stays in ``rights`` alone.
+    """
+    def uris(field: str) -> str:
+        raw = item.get(field) or []
+        targets = (str(v.get("@id") or "") for v in
+                   (raw if isinstance(raw, list) else [raw]) if isinstance(v, dict))
+        return "|".join(t for t in targets if t.startswith(("https://", "http://")))
+
+    return {
+        "rights": get_rights_label(item),
+        "rights_uri": uris("dcterms:rights"),
+        "license_uri": uris("dcterms:license"),
+    }
+
+
 def is_content_public(item: Dict[str, Any], field: str = "bibo:content") -> bool:
     """True iff ``field``'s full text is publicly visible on Omeka.
 
@@ -626,6 +646,7 @@ __all__ = [
     "classify_external_id",
     "get_external_ids",
     "get_rights_label",
+    "get_rights_columns",
     "is_content_public",
     "visibility_metadata",
     "to_int_or_none",

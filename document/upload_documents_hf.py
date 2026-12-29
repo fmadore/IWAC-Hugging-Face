@@ -41,7 +41,7 @@ from iwac_common.field_mappers import (
     countries_from_item_sets,
     extract_added_date,
     get_resource_ids,
-    get_rights_label,
+    get_rights_columns,
     get_value,
     get_value_by_language,
     is_content_public,
@@ -112,7 +112,7 @@ async def map_document(item: Dict[str, Any], api: OmekaApiClient) -> Dict[str, A
         "source": get_value(item, "dcterms:source"),
         # Label, falling back to the statement URI (same rule as audiovisual
         # and images; the local helper this replaced returned "" instead).
-        "rights": get_rights_label(item),
+        **get_rights_columns(item),
         "OCR": get_value(item, "bibo:content"),
         "OCR_is_public": is_content_public(item),
     }

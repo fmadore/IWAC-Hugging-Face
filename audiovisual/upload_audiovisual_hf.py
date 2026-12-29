@@ -62,7 +62,7 @@ from iwac_common.field_mappers import (
     get_display_titles,
     get_literal_values,
     get_resource_ids,
-    get_rights_label,
+    get_rights_columns,
     get_uri_value,
     get_value,
     get_value_by_language,
@@ -278,7 +278,7 @@ async def map_audiovisual_document(item: Dict[str, Any], api: OmekaApiClient) ->
         # documents use get_value (literals and URIs too); not unified because
         # either direction changes values for some value type.
         "type": get_display_titles(item, "dcterms:type"),
-        "rights": get_rights_label(item),
+        **get_rights_columns(item),
         # Provenance — who deposited or ingested the item, as on `documents`.
         # Distinct from ``creator``.
         "contributor": get_display_titles(item, "dcterms:contributor"),

@@ -194,7 +194,8 @@ SOURCE_FIELD_COLUMNS = {
     "dcterms:tableOfContents": ("tableOfContents",),
     "dcterms:contributor": ("contributor",),
     "dcterms:type": ("type",),
-    "dcterms:rights": ("rights",),
+    "dcterms:rights": ("rights", "rights_uri"),
+    "dcterms:license": ("license_uri",),
     "dcterms:description": ("description", "Description"),
     "bibo:volume": ("volume",),
     "dcterms:isPartOf": ("is_part_of", "Partie de"),
@@ -232,6 +233,9 @@ EXTERNAL_ID_COLUMNS: dict[str, tuple[str, ...]] = {
     "index": ("wikidata", "orcid", "openalex"),
 }
 
+#: Written by ``field_mappers.get_rights_columns`` in every content subset.
+_RIGHTS = ("rights", "rights_uri", "license_uri")
+
 #: Source-derived columns each subset carries, i.e. the columns a private
 #: Omeka value can restrict through ``field_mappers.visibility_metadata``.
 #: ``SOURCE_FIELD_COLUMNS`` names columns across every subset ("Titre" is
@@ -244,6 +248,7 @@ EXTERNAL_ID_COLUMNS: dict[str, tuple[str, ...]] = {
 #: sentiment panel's columns are added for ``articles`` at mapping time.
 SOURCE_PRIVACY_COLUMNS: dict[str, frozenset[str]] = {
     "articles": frozenset({
+        *_RIGHTS,
         "OCR", "PDF", "URL", "author", "author_ids", "country", "descriptionAI",
         "descriptionAI_en", *_HIJRI, "identifier", "iiif_manifest", "language",
         "nb_pages", "newspaper", "newspaper_ids", "pub_date", "pub_date_precision",
@@ -251,12 +256,14 @@ SOURCE_PRIVACY_COLUMNS: dict[str, frozenset[str]] = {
         "thumbnail", "title",
     }),
     "publications": frozenset({
+        *_RIGHTS,
         "OCR", "PDF", "URL", "author", "author_ids", "country", *_HIJRI, "identifier",
         "iiif_manifest", "issue", "language", "nb_pages", "newspaper", "newspaper_ids",
         "pub_date", "pub_date_precision", "pub_year", "source", "spatial", "spatial_ids",
         "subject", "subject_ids", "tableOfContents", "thumbnail", "title",
     }),
     "references": frozenset({
+        *_RIGHTS,
         "OCR", "URL", "abstract", "abstract_en", "author", "author_ids", "book_title",
         "chapter", "doi", "edition", "editor", "editor_ids", "extent", "identifier",
         "is_part_of", "issue", "language", "nb_pages", "page_end", "page_start",
@@ -267,7 +274,7 @@ SOURCE_PRIVACY_COLUMNS: dict[str, frozenset[str]] = {
     "documents": frozenset({
         "OCR", "PDF", "author", "author_ids", "contributor", "descriptionAI",
         "descriptionAI_en", *_HIJRI, "identifier", "iiif_manifest", "language",
-        "nb_pages", "pub_date", "pub_date_precision", "pub_year", "rights", "source",
+        "nb_pages", "pub_date", "pub_date_precision", "pub_year", *_RIGHTS, "source",
         "spatial", "spatial_ids", "subject", "subject_ids", "thumbnail", "title", "type",
     }),
     "audiovisual": frozenset({
@@ -275,13 +282,13 @@ SOURCE_PRIVACY_COLUMNS: dict[str, frozenset[str]] = {
         "description", "descriptionAI", "descriptionAI_en", "duration_seconds", "extent",
         *_HIJRI, "identifier", "iiif_manifest", "is_part_of", "issue", "language",
         "medium", "pub_date", "pub_date_precision", "pub_year", "publisher",
-        "publisher_ids", "rights", "source", "source_type", "spatial", "spatial_ids",
+        "publisher_ids", *_RIGHTS, "source", "source_type", "spatial", "spatial_ids",
         "subject", "subject_ids", "thumbnail", "title", "type", "volume",
     }),
     "images": frozenset({
         "coordinates", "creator", "creator_ids", "description", *_HIJRI, "identifier",
         "iiif_manifest", "image_url", "latitude", "longitude", "pub_date",
-        "pub_date_precision", "pub_year", "rights", "spatial", "spatial_ids", "subject",
+        "pub_date_precision", "pub_year", *_RIGHTS, "spatial", "spatial_ids", "subject",
         "subject_ids", "thumbnail", "title", "type",
     }),
     "index": frozenset({

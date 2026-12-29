@@ -44,6 +44,7 @@ from iwac_common.field_mappers import (
     visibility_metadata,
     extract_added_date,
     get_resource_ids,
+    get_rights_columns,
     get_uri_value,
     get_value,
     is_content_public,
@@ -111,6 +112,7 @@ async def map_islamic_publication_item(item: Dict[str, Any], api: OmekaApiClient
         "nb_pages": to_int_or_none(get_value(item, "bibo:numPages")),
         "URL": get_uri_value(item, "fabio:hasURL"),
         "source": get_value(item, "dcterms:source"),
+        **get_rights_columns(item),
         "OCR": get_value(item, "bibo:content"),
         "OCR_is_public": is_content_public(item),
     }

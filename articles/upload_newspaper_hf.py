@@ -40,6 +40,7 @@ from iwac_common.field_mappers import (
     visibility_metadata,
     extract_added_date,
     get_resource_ids,
+    get_rights_columns,
     get_uri_value,
     get_value,
     get_value_by_language,
@@ -136,6 +137,7 @@ async def map_newspaper_article(item: Dict[str, Any], api: OmekaApiClient) -> Di
         "nb_pages": to_int_or_none(get_value(item, "bibo:numPages")),
         "URL": get_uri_value(item, "fabio:hasURL"),
         "source": get_value(item, "dcterms:source"),
+        **get_rights_columns(item),
         "OCR": get_value(item, "bibo:content"),
         # Whether the full text is publicly visible on Omeka; drives
         # per-row OCR masking in publish_public.py.

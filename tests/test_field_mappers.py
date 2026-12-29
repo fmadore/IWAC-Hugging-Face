@@ -9,7 +9,7 @@ takes, plus the ordering assumption that made the pipe-join look safe.
 
 import pytest
 
-from iwac_common.field_mappers import get_rights_label, get_value, get_value_by_language, parse_pub_date
+from iwac_common.field_mappers import get_rights_columns, get_rights_label, get_value, get_value_by_language, parse_pub_date
 
 FIELD = "bibo:shortDescription"
 
@@ -325,3 +325,46 @@ class TestRightsLabel:
     def test_uri_when_the_record_has_no_label(self):
         item = {"dcterms:rights": [{"type": "uri", "@id": self.URI, "o:label": None}]}
         assert get_rights_label(item) == self.URI
+
+
+class TestRightsColumns:
+    """Rights statement and licence, for every content subset."""
+
+    RIGHTS = "https://rightsstatements.org/vocab/InC-EDU/1.0/"
+    LICENCE = "https://creativecommons.org/licenses/by-nc/4.0/"
+    SUBSETS = ("articles", "publications", "references", "audiovisual", "documents", "images")
+
+    def _item(self, public=True):
+        return {
+            "o:is_public": True,
+            "dcterms:rights": [{"type": "uri", "@id": self.RIGHTS, "is_public": public,
+                                "o:label": "In Copyright - Educational Use Permitted"}],
+            "dcterms:license": [{"type": "uri", "@id": self.LICENCE, "is_public": True,
+                                 "o:label": "CC BY-NC 4.0"}],
+        }
+
+    def test_statement_and_licence(self):
+        assert get_rights_columns(self._item()) == {
+            "rights": "In Copyright - Educational Use Permitted",
+            "rights_uri": self.RIGHTS, "license_uri": self.LICENCE,
+        }
+
+    def test_missing_values_are_empty(self):
+        assert set(get_rights_columns({}).values()) == {""}
+
+    def test_free_text_never_reaches_the_uri_column(self):
+        row = get_rights_columns({"dcterms:rights": [{"@value": "Tous droits réservés"}]})
+        assert (row["rights"], row["rights_uri"]) == ("Tous droits réservés", "")
+
+    def test_a_private_statement_restricts_both_its_columns(self):
+        from iwac_common.field_mappers import visibility_metadata
+
+        for subset in self.SUBSETS:
+            private = visibility_metadata(self._item(public=False), subset)["private_fields"]
+            assert set(private) == {"rights", "rights_uri"}, subset
+
+    def test_every_content_subset_publishes_the_columns(self):
+        from iwac_common.repos import load_public_columns
+
+        for subset in self.SUBSETS:
+            assert {"rights", "rights_uri", "license_uri"} <= set(load_public_columns()[subset])
