@@ -265,7 +265,21 @@ class TestYoutubeRow:
         row = _map(YOUTUBE_ITEM, monkeypatch)
         assert row["OCR"].startswith("[00:00:00]")
         assert row["OCR_is_public"] is True
-        assert row["nb_mots"] == 6  # 00 00 00 Bonjour à tous
+        assert row["nb_mots"] == 3  # Bonjour à tous, not the timestamp
+
+    def test_transcription_model_comes_from_the_annotation(self, monkeypatch):
+        def content(annotation_public, value_public=True):
+            link = {"display_title": "Cohere Transcribe 2", "is_public": annotation_public}
+            return {**YOUTUBE_ITEM, "bibo:content": [{
+                "@value": "[00:00:00] Bonjour.", "is_public": value_public,
+                "@annotation": {"iwac:transcriptionModel": [link]}}]}
+
+        assert _map(YOUTUBE_ITEM, monkeypatch)["transcription_model"] == ""
+        assert _map(content(True), monkeypatch)["transcription_model"] == "Cohere Transcribe 2"
+        assert _map(content(False), monkeypatch)["transcription_model"] == ""
+        # A private transcript restricts the name of its model with it.
+        private = _map(content(True, value_public=False), monkeypatch)["private_fields"]
+        assert {"OCR", "transcription_model"} <= set(private)
 
     def test_multivalued_language_is_pipe_joined(self, monkeypatch):
         row = _map(YOUTUBE_ITEM, monkeypatch)

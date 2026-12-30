@@ -336,6 +336,22 @@ def is_content_public(item: Dict[str, Any], field: str = "bibo:content") -> bool
     return bool(text_vals) and all(v.get("is_public") is True for v in text_vals)
 
 
+def get_annotation_titles(item: Dict[str, Any], field: str, annotation: str) -> str:
+    """Display titles of the ``annotation`` links on the values of ``field``.
+
+    Pipe-joined, without repeats. Only links Omeka marks public are read:
+    ``private_fields`` is decided by the annotated value's own flag, so a
+    private annotation on a public value would otherwise pass unnoticed.
+    """
+    titles = [
+        link["display_title"]
+        for value in _values(item, field)
+        for link in _values(value.get("@annotation") or {}, annotation)
+        if link.get("is_public") is True and link.get("display_title")
+    ]
+    return "|".join(dict.fromkeys(titles))
+
+
 def visibility_metadata(item: Dict[str, Any], config_name: str) -> Dict[str, Any]:
     """Carry source rights into the flat record without dropping private data.
 

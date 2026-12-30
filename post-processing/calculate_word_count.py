@@ -19,6 +19,9 @@ language rule), so ``--update-mode missing`` recomputes a count whose text,
 language or tokenizer changed, not only a null one. Counts written before
 provenance existed are recomputed once.
 
+``audiovisual`` counts the words spoken: timestamps, notes and speaker labels are
+removed first (:mod:`iwac_common.transcripts`), as in its upload mapper.
+
 ``references`` is counted like every other subset. The private repository
 holds its full text in ``OCR``, so the per-item Omeka fetch this script used to
 make for references (to see private ``bibo:content``) is no longer needed.
@@ -64,6 +67,7 @@ from iwac_common.enrichment import (  # noqa: E402
     Provenance, config_fingerprint, config_json, fingerprint,
 )
 from iwac_common.text_utils import TOKENIZER_VERSION, count_words, language_labels  # noqa: E402
+from iwac_common.transcripts import analysis_text, text_preparation  # noqa: E402
 
 # The shared loader honours IWAC_ENV_FILE; loading the checkout's .env a
 # second time would backfill keys a scratch env file leaves unset.
@@ -97,13 +101,14 @@ def configure_logging() -> None:
 
 def add_word_count_batch(
     batch: Dict[str, List[Any]], text_col: str, count_col: str, update_mode: str = "all",
-    language_col: str = LANGUAGE_COLUMN,
+    language_col: str = LANGUAGE_COLUMN, config_name: str | None = None,
 ) -> Dict[str, List[Any]]:
     """Fill ``count_col`` and its provenance for one ``.map(batched=True)`` batch.
 
     ``update_mode="all"`` recounts every row; ``"missing"`` keeps a count only
     when its persisted provenance matches the current text, language labels
-    and tokenizer configuration, and recounts every other row.
+    and tokenizer configuration, and recounts every other row. ``config_name``
+    selects the text preparation of a transcript subset.
     """
     if text_col not in batch:
         # An empty batch (or a subset without the text column): guard against
@@ -118,17 +123,22 @@ def add_word_count_batch(
     languages = batch.get(language_col, [None] * n)
     existing = batch.get(count_col, [None] * n)
     provenance = Provenance.read(batch, count_col, n)
+    preparation = text_preparation(config_name)
+    configuration, description = WORD_COUNT_CONFIG, WORD_COUNT_CONFIG_JSON
+    if preparation:
+        settings = {**WORD_COUNT_SETTINGS, **preparation}
+        configuration, description = config_fingerprint(settings), config_json(settings)
 
     counts = []
     for i, text in enumerate(texts):
         text_str = "" if text is None else str(text)
         input_hash = fingerprint(text_str, language_labels(languages[i]))
         if (update_mode == "missing" and existing[i] is not None
-                and provenance.matches(i, input_hash, WORD_COUNT_CONFIG)):
+                and provenance.matches(i, input_hash, configuration)):
             counts.append(existing[i])
         else:
-            counts.append(count_words(text_str, language=languages[i]))
-        provenance.record(i, input_hash, WORD_COUNT_CONFIG, WORD_COUNT_CONFIG_JSON)
+            counts.append(count_words(analysis_text(text_str, config_name), language=languages[i]))
+        provenance.record(i, input_hash, configuration, description)
     batch[count_col] = counts
     batch.update(provenance.columns())
     return batch
@@ -157,13 +167,14 @@ def word_count_output_types() -> Dict[str, Any]:
     return types
 
 
-def count_subset(ds, update_mode: str, batch_size: int):
+def count_subset(ds, update_mode: str, batch_size: int, config_name: str | None = None):
     if LANGUAGE_COLUMN not in ds.column_names:
         console.print(f"[yellow]⚠[/yellow] No '{LANGUAGE_COLUMN}' column: no row gets the French elision split.")
     return map_with_progress(
         ds,
         lambda batch: add_word_count_batch(
             batch, text_col=TEXT_COLUMN, count_col=COUNT_COLUMN, update_mode=update_mode,
+            config_name=config_name,
         ),
         batch_size=batch_size,
         description=f"[cyan]Counting words in '{TEXT_COLUMN}'",
@@ -196,7 +207,7 @@ def main() -> int:
         parser.error("--batch-size must be positive")
 
     def compute(ds, config_name: str, update_mode: str):
-        counted = count_subset(ds, update_mode, args.batch_size)
+        counted = count_subset(ds, update_mode, args.batch_size, config_name)
         counted = reorder_columns_after(counted, [COUNT_COLUMN], TEXT_COLUMN, console=console)
         print_summary(counted[COUNT_COLUMN][:], config_name)
         return compared_outcome(ds, counted, OUTPUT_COLUMNS, console=console)

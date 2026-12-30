@@ -12,6 +12,37 @@ section is the re-run that the hardening commit adds on top of it. The section
 that follows this paragraph is the current one: start there if the November
 re-run is complete.
 
+## Transcripts in `audiovisual` (2026-12-30)
+
+On 2026-12-30, 1,241 YouTube videos received a French transcript on Omeka
+(#88). Run these steps in order, one push at a time:
+
+```bash
+iwac-upload audiovisual --dry-run --no-cache
+iwac-upload audiovisual --no-cache
+iwac-process word-count --config audiovisual -y
+iwac-process lemmas --config audiovisual --dry-run
+iwac-process lemmas --config audiovisual -y
+iwac-process lexical --config audiovisual -y
+iwac-process embeddings --config audiovisual --dry-run
+iwac-process embeddings --config audiovisual -y
+iwac-publish-public --dry-run
+iwac-publish-public
+```
+
+The upload should report about 1,241 changed texts. It adds
+`transcription_model`, read from the public `iwac:transcriptionModel`
+annotation on `bibo:content`; a private transcript restricts it too. The
+embedding stage creates `embedding_OCR`. Both columns, and the lexical ones,
+are in the public allowlist for `audiovisual`.
+
+Counts, MATTR, lemmas and vectors are computed from the words spoken
+(`iwac_common/transcripts.py`). `SPOKEN_TEXT_VERSION` is part of their
+provenance for this subset only, so `missing` mode recomputes the older
+transcripts and no other subset. `Lisibilite_OCR` is always null here.
+`related` has no `audiovisual` preset, and `index` needs no new upload, because
+its frequencies come from linked authorities.
+
 ## Re-run after the December 2026 review (2026-12-22)
 
 This review fixed defects in the fetch, lemma, embedding, topic-model and
@@ -158,8 +189,8 @@ iwac-process word-count --config <subset> -y   # all five text subsets
 iwac-process lexical --config articles -y
 ```
 
-`Richesse_Lexicale_OCR` and `Lisibilite_OCR` are allowlisted for `articles`
-only (`iwac_common/public_columns.json`), and on 2026-11-24 no other subset
+`Richesse_Lexicale_OCR` and `Lisibilite_OCR` were allowlisted for `articles`
+only at the time (`audiovisual` has them too, see the 2026-12-30 section), and on 2026-11-24 no other subset
 carried them, even privately. Running `lexical` elsewhere would add columns
 that `iwac-publish-public` refuses as unreviewed; publishing them would need a
 rights review per subset, not a silenced guard.

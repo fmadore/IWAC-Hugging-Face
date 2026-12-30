@@ -42,7 +42,7 @@ Seven subsets, each mapped from one or more Omeka S resource classes:
 | `documents` | Archival and institutional documents |
 | `references` | Scholarly references (books, chapters, journal articles) |
 | `index` | Authority records: persons, places, organisations, events |
-| `audiovisual` | Deposited recordings and embedded YouTube videos, with transcriptions where available (`source_type` tells the two apart) |
+| `audiovisual` | Deposited recordings and embedded YouTube videos, with transcriptions where available (`source_type` tells the two apart; `transcription_model` names the model that wrote the transcript) |
 | `images` | Fieldwork photographs |
 
 Content subsets join to `index` authority records for entity-level analysis across the corpus. Join on the `*_ids` columns (`subject_ids`, `spatial_ids`, `author_ids`, `newspaper_ids`, `creator_ids`, `publisher_ids`, `editor_ids`) against `index.o:id`: they carry the linked authorities' Omeka IDs, so homonyms stay apart and a renamed authority still matches. The label columns beside them hold display titles, pipe-joined.
@@ -61,14 +61,18 @@ articles = load_dataset("fmadore/islam-west-africa-collection", name="articles",
 
 | Stage | Script | Output |
 |-------|--------|--------|
-| Semantic embeddings | `post-processing/semantic_embedding.py` | EmbeddingGemma 2 vectors (run locally at a pinned revision) over full text (abstracts for `references`), chunked and averaged for long documents |
+| Semantic embeddings | `post-processing/semantic_embedding.py` | EmbeddingGemma 2 vectors (run locally at a pinned revision) over full text (abstracts for `references`, the words spoken for `audiovisual`), chunked and averaged for long documents |
 | Image embeddings | `post-processing/semantic_embedding_images.py` | EmbeddingGemma 2 vectors of the photographs, in the same space as the text embeddings |
 | Lemmatisation | `lemmatize_update_hf.py` | spaCy lemmas, with and without stopwords, per language |
 | Topic modelling | `post-processing/lda_topic_modeling/` | LDA topic ID, probability, label, top-k terms and model identity; a `topics.csv` lookup (label, top words, document counts per `lda_topic_id`) is written with each prediction run under `<model root>/predictions/<timestamp>/` |
-| Lexical metrics | `post-processing/calculate_word_count.py`, `calculate_lexical_richness.py` | Word count (one language-aware definition, shared with the upload mappers), MATTR lexical richness, French Flesch readability (monolingual French rows only) |
+| Lexical metrics | `post-processing/calculate_word_count.py`, `calculate_lexical_richness.py` | Word count (one language-aware definition, shared with the upload mappers), MATTR lexical richness, French Flesch readability (monolingual French rows only, never transcripts) |
 | Islamic calendar | `post-processing/calculate_hijri_dates.py` | Hijri year, month, and day (Umm al-Qura) |
 | Model agreement | `post-processing/sentiment_agreement.py` | Agreement across the sentiment panel and generation-specific consensus columns |
 | Related items | `post-processing/related_articles.py` | Top-k nearest public neighbours by embedding |
+
+### Transcripts
+
+`audiovisual.OCR` holds machine transcripts, with their timestamps, speaker labels and notes (`[en mooré]`, `[passage non transcrit : …]`). `iwac_common/transcripts.py` removes these before anything is counted, lemmatised or embedded, so `nb_mots`, MATTR, the lemmas and `embedding_OCR` describe the speech only. `Lisibilite_OCR` stays null there, because a speech model placed the full stops. An empty `OCR` does not mean a silent video: most videos without a transcript are not in French.
 
 ### Sentiment panel
 

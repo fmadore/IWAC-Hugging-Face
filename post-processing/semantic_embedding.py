@@ -15,6 +15,10 @@ Supported configurations:
 - **references**: embeds the 'abstract' column → 'embedding_abstract' (rows
   without an abstract are left empty; full texts are book-length)
 - **documents**: embeds the 'OCR' column → 'embedding_OCR'
+- **audiovisual**: embeds the words spoken in the 'OCR' transcript →
+  'embedding_OCR' (timestamps, notes and speaker labels are removed first, see
+  ``iwac_common.transcripts``; a recording of several hours is one averaged
+  vector, so it says what the recording is about, not where)
 
 Texts are split at whitespace into overlapping UTF-8-byte-bounded chunks, each
 embedded as ``title: {title} | text: {chunk}`` (the model card's document
@@ -38,7 +42,7 @@ removing), nothing is pushed: the run says so and exits successfully.
 
 Usage
 -----
-    python post-processing/semantic_embedding.py [--config articles|publications|references|documents]
+    python post-processing/semantic_embedding.py [--config articles|publications|references|documents|audiovisual]
                                                  [--update-mode missing|all] [-y]
 
 ``--update-mode`` defaults to ``missing`` with ``-y`` or when not run from a
@@ -86,6 +90,7 @@ from _common import (  # noqa: E402
 )
 from iwac_common.schema import SUBSETS  # noqa: E402
 from iwac_common.paths import workspace_root  # noqa: E402
+from iwac_common.transcripts import analysis_text, text_preparation  # noqa: E402
 from iwac_common.enrichment import (  # noqa: E402
     Provenance, compatible_rows, config_fingerprint, invalidate_columns, set_provenance,
 )
@@ -161,6 +166,7 @@ CONFIG_SETTINGS = {
     "publications": ("tableOfContents", "embedding_tableOfContents", "toc_embeddings"),
     "references": ("abstract", "embedding_abstract", "references_abstract_embeddings"),
     "documents": ("OCR", "embedding_OCR", "documents_ocr_embeddings"),
+    "audiovisual": ("OCR", "embedding_OCR", "audiovisual_ocr_embeddings"),
 }
 
 # Vector columns a subset no longer produces. The upload merge preserves every
@@ -289,13 +295,14 @@ def _has_text(text: Any) -> bool:
     return text is not None and bool(str(text).strip())
 
 
-def embedding_settings() -> Dict[str, Any]:
+def embedding_settings(config_name: Optional[str] = None) -> Dict[str, Any]:
     """Everything that identifies the vectors; hashed into the provenance."""
     return {
         **model_settings(), "document_format": "title: {title} | text: {text}",
         "format_version": FORMAT_VERSION, "chunk_bytes": CHUNK_SIZE,
         "overlap_chars": CHUNK_OVERLAP, "chunker": "byte-binary-search-whitespace-snapped",
         "pooling": "character-weighted-mean-l2-normalized",
+        **text_preparation(config_name),
     }
 
 
@@ -326,12 +333,12 @@ class RowPlan:
 
 
 def plan_rows(ds, text_column: str, embedding_column: str, update_mode: str,
-              configuration: str) -> RowPlan:
+              configuration: str, config_name: Optional[str] = None) -> RowPlan:
     """Keep compatible vectors (missing mode) and list the rows to compute.
 
     Provenance establishes compatibility; legacy vectors are recomputed.
     """
-    texts = ds[text_column]
+    texts = [analysis_text(text, config_name) for text in ds[text_column]]
     # Titles affect retrieval input and must participate in invalidation.
     titles = ([str(t or "none")[:200] for t in ds["title"]] if "title" in ds.column_names
               else ["none"] * len(ds))
@@ -535,14 +542,14 @@ def main() -> int:
         parser.error("--batch-tokens and --threads must be positive")
 
     repo_id = args.repo
-    configuration_settings = embedding_settings()
-    configuration = config_fingerprint(configuration_settings)
     dry_run = args.dry_run
 
     # --- Configuration selection ---
     config_name = args.config or choose_config(list(CONFIG_SETTINGS), console=console)
     console.print(f"[green]✓[/green] Configuration: [cyan]{config_name}[/cyan]")
 
+    configuration_settings = embedding_settings(config_name)
+    configuration = config_fingerprint(configuration_settings)
     text_column, embedding_column, cache_stem = CONFIG_SETTINGS[config_name]
     expected_dimension = (SUBSETS[config_name].embedding_columns or {})[embedding_column]
     if DIMENSION != expected_dimension:
@@ -590,7 +597,7 @@ def main() -> int:
 
     # --- Step 3: Plan the rows and restore finished chunks ---
     console.print("\n[bold cyan]Step 3:[/bold cyan] Analyzing source data...")
-    plan = plan_rows(ds, text_column, embedding_column, update_mode, configuration)
+    plan = plan_rows(ds, text_column, embedding_column, update_mode, configuration, config_name)
     display_text_stats(plan.texts, text_column, chunk_bytes=CHUNK_SIZE, console=console)
     row_ids = ds["o:id"]  # stable row identifier for cache keys
     row_chunks, chunk_vectors, queue, n_cached = restore_chunks(plan, row_ids, cache_file)

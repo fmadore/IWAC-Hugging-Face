@@ -66,6 +66,7 @@ import spacy
 from iwac_common.enrichment import (
     Provenance, config_fingerprint, config_json, invalidate_columns, replace_string_columns,
 )
+from iwac_common.transcripts import analysis_text, text_preparation
 from iwac_common.text_utils import (
     FRENCH_ELIDED_CLITICS, LEXICALISED_APOSTROPHE_WORDS, NAME_PREFIX_CLITICS,
     TYPOGRAPHIC_APOSTROPHES, begins_with_consonant, language_labels,
@@ -630,6 +631,7 @@ def lemmatise_dataset(
     n_process: int = 1,
     multilingual: str = "skip",
     dry_run: bool = False,
+    config_name: str | None = None,
 ):
     """Add lemma columns to ``ds``, checkpointing to ``cache_file`` for resume.
 
@@ -655,6 +657,9 @@ def lemmatise_dataset(
     from a model for the row's own language, so per-language passes compose
     (French pass, then English pass) while French lemmas left on an Ewé or
     Arabic row are cleared.
+
+    ``config_name`` selects the text preparation: a transcript subset is
+    lemmatised on its spoken words only (:mod:`iwac_common.transcripts`).
     """
     if process_choice not in {"all", "missing", "empty"}:
         raise ValueError(f"Unknown process_choice {process_choice!r}")
@@ -666,7 +671,7 @@ def lemmatise_dataset(
         return list(ds[name]) if name in ds.column_names else [None] * n
 
     row_ids = [str(x) for x in ds["o:id"]]
-    texts = column(text_col)
+    texts = [analysis_text(text, config_name) for text in column(text_col)]
     existing_lemmas, existing_clean = column(lemma_col), column(clean_col)
     meta = getattr(nlp, "meta", {})
     settings = {
@@ -674,6 +679,7 @@ def lemmatise_dataset(
         "model_language": meta.get("lang", "unknown"), "spacy": spacy.__version__,
         "logic": LEMMA_LOGIC_VERSION, "language": language_filter,
         "multilingual": multilingual, "chunk_chars": SPACY_MAX_CHUNK_CHARS,
+        **text_preparation(config_name),
     }
     plan = plan_lemmas(
         texts, row_ids, [language_labels(value) for value in column("language")],
@@ -704,13 +710,10 @@ def lemmatise_dataset(
                                    "lda_topic_topk", "lda_model_name"], changed)
 
 
-# Subsets that carry an OCR text column worth lemmatising. Passing --config
-# with another subset still works; this list only drives the interactive menu.
-#
-# 'audiovisual' is deliberately absent: only 5 of its 47 rows carry a
-# transcription and 3 of those are Haoussa/Arabe, so a French pipeline would
-# lemmatise mostly noise for the sake of two French rows.
-LEMMATIZABLE_SUBSETS = ["articles", "publications", "references", "documents"]
+# Subsets that carry an OCR text column: the --config choices and the menu.
+# 'audiovisual' joined on 2026-12-30, when 1,241 French transcripts were added;
+# its Hausa and multilingual rows are left out by the language filter.
+LEMMATIZABLE_SUBSETS = ["articles", "publications", "references", "documents", "audiovisual"]
 
 # Default spaCy model per --language label (CPU-friendly large models).
 LANGUAGE_MODEL_DEFAULTS = {
@@ -721,10 +724,6 @@ LANGUAGE_MODEL_DEFAULTS = {
 
 #: Language label of each spaCy model language code (its ``meta["lang"]``).
 MODEL_LANGUAGE_LABELS = {"fr": "Français", "en": "Anglais"}
-
-
-# Every subset carrying an OCR column; accepted by --config.
-OCR_SUBSETS = [*LEMMATIZABLE_SUBSETS, "audiovisual"]
 
 
 def resume_cache_file(repo_id: str, config_name: str, language_filter: str, multilingual: str,
@@ -753,7 +752,7 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(description="Add lemmatised columns to a Hugging Face dataset")
     parser.add_argument("--repo", default=PRIVATE_REPO_ID, help="Dataset repo on the Hugging Face Hub (default: private full mirror)")
-    parser.add_argument("--config", choices=OCR_SUBSETS, default=None, help="Dataset subset/config to lemmatise. If omitted, you are prompted to choose among the subsets worth lemmatising.")
+    parser.add_argument("--config", choices=LEMMATIZABLE_SUBSETS, default=None, help="Dataset subset/config to lemmatise. If omitted, you are prompted to choose.")
     parser.add_argument("--text-column", default="OCR", help="Name of the column containing the raw text to process")
     parser.add_argument("--lemma-column", default="lemma_text", help="Column name for the lemmatised text")
     parser.add_argument("--clean-column", default="lemma_nostop", help="Column name for the lemmatised text with stop-words removed")
@@ -832,6 +831,7 @@ def main() -> int:
             n_process=args.n_process,
             multilingual=args.multilingual,
             dry_run=args.dry_run,
+            config_name=config_name,
         )
         return _common.StageOutcome(
             result, cache_file=cache_file,

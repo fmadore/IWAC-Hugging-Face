@@ -234,7 +234,7 @@ class TestLiveAllowlistFile:
         from iwac_common.schema import DERIVED_FROM
 
         allow = load_public_columns()
-        for cfg in lemma.OCR_SUBSETS:
+        for cfg in lemma.LEMMATIZABLE_SUBSETS:
             assert {"lemma_text", "lemma_nostop"} <= set(CONTENT_COLUMNS[cfg]), cfg
             assert {"lemma_text", "lemma_nostop"} <= allow[cfg], cfg
             assert {"lemma_text", "lemma_nostop"} <= set(DERIVED_FROM[cfg]["OCR"]), cfg

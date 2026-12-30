@@ -25,6 +25,11 @@ sentences, more than ``MAX_WORDS_PER_SENTENCE`` words per sentence (OCR that
 lost its full stops), or no letters at all is stored as null. The thresholds
 are part of the readability configuration hash, so changing them recomputes.
 
+On ``audiovisual`` both the text and the rule differ. MATTR reads only the words
+spoken (:mod:`iwac_common.transcripts`), and readability is always null: Flesch
+averages words per sentence, and the full stops of a transcript were placed by a
+speech model, not by an author.
+
 MATTR tokenizes through :func:`iwac_common.text_utils.tokenize_words` with the
 row's ``language``, exactly as ``nb_mots`` does, so both count the same tokens.
 
@@ -73,6 +78,9 @@ from _common import (  # noqa: E402
     run_column_stage,
 )
 from iwac_common.text_utils import tokenize_words, language_labels, TOKENIZER_VERSION  # noqa: E402
+from iwac_common.transcripts import (  # noqa: E402
+    TRANSCRIPT_SUBSETS, analysis_text, text_preparation,
+)
 from iwac_common.enrichment import (  # noqa: E402
     Provenance, config_fingerprint, config_json, fingerprint,
 )
@@ -211,9 +219,9 @@ def calculate_readability(text: str) -> Optional[float]:
         return None
 
 
-def metric_settings(window_size: int) -> Dict[str, Dict[str, Any]]:
+def metric_settings(window_size: int, config_name: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
     """The configuration each metric's ``*_config_hash`` is computed from."""
-    return {
+    settings = {
         RICHNESS_COLUMN: {"metric": "MATTR", "window": window_size, "tokenizer": TOKENIZER_VERSION,
                           "tokenizer_language": "row language"},
         READABILITY_COLUMN: {
@@ -225,6 +233,11 @@ def metric_settings(window_size: int) -> Dict[str, Dict[str, Any]]:
             "max_words_per_sentence": MAX_WORDS_PER_SENTENCE,
         },
     }
+    for value in settings.values():
+        value.update(text_preparation(config_name))
+    if config_name in TRANSCRIPT_SUBSETS:
+        settings[READABILITY_COLUMN]["language_policy"] = "none: transcript punctuation"
+    return settings
 
 
 def _bump(counter: Dict[str, int], key: str) -> None:
@@ -241,6 +254,7 @@ def compute_metrics_batch(
     window_size: int,
     error_counter: Dict[str, int],
     language_col: str = "language",
+    config_name: Optional[str] = None,
 ) -> Dict[str, List[Any]]:
     """Compute lexical richness and readability for a batch.
 
@@ -258,10 +272,13 @@ def compute_metrics_batch(
             run); 'readability_insufficient' counts French texts below the
             evidence thresholds (null with valid provenance);
             'readability_not_french' counts rows nulled because their
-            language is unknown, multilingual, or not French.
+            language is unknown, multilingual, or not French;
+            'readability_transcript' counts transcripts, never scored.
         language_col: Column holding the pipe-joined ``language`` labels.
             Without it no row can be shown to be French, so readability is
             null throughout.
+        config_name: Subset being processed; a transcript subset is measured
+            on its spoken words only and gets no readability.
 
     Returns:
         Batch with metrics added.
@@ -274,7 +291,8 @@ def compute_metrics_batch(
 
     richness_results = list(existing_richness)
     readability_results = list(existing_readability)
-    settings = metric_settings(window_size)
+    settings = metric_settings(window_size, config_name)
+    is_transcript = config_name in TRANSCRIPT_SUBSETS
     settings = {richness_col: settings[RICHNESS_COLUMN], readability_col: settings[READABILITY_COLUMN]}
     configs = {column: config_fingerprint(value) for column, value in settings.items()}
     descriptions = {column: config_json(value) for column, value in settings.items()}
@@ -293,14 +311,18 @@ def compute_metrics_batch(
         readability_failed = False
 
         if needs(richness_col, i, input_hash):
-            result = calculate_mattr(text_str, window_size, language=languages[i])
+            result = calculate_mattr(analysis_text(text_str, config_name), window_size, language=languages[i])
             if result is None and has_content:
                 # Non-empty text without a MATTR value means it has fewer
                 # tokens than the window — too short for MATTR, not an error.
                 _bump(error_counter, "richness_too_short")
             richness_results[i] = result
 
-        if not is_french:
+        if is_transcript:
+            if has_content:
+                _bump(error_counter, "readability_transcript")
+            readability_results[i] = None
+        elif not is_french:
             # Regardless of update mode: a French formula applied to another
             # language is not a stale value to keep, it is a wrong one.
             if has_content:
@@ -358,11 +380,13 @@ def output_columns() -> List[str]:
     return names
 
 
-def compute_metrics(ds, *, update_mode: str, window_size: int, batch_size: int):
+def compute_metrics(ds, *, update_mode: str, window_size: int, batch_size: int,
+                    config_name: Optional[str] = None):
     """Map :func:`compute_metrics_batch` over ``ds``; return ``(dataset, counters)``."""
     error_counter: Dict[str, int] = {
         "richness_too_short": 0, "readability_failed": 0,
         "readability_insufficient": 0, "readability_not_french": 0,
+        "readability_transcript": 0,
     }
     if LANGUAGE_COLUMN not in ds.column_names:
         console.print(
@@ -379,7 +403,7 @@ def compute_metrics(ds, *, update_mode: str, window_size: int, batch_size: int):
             batch, text_col=TEXT_COLUMN, richness_col=RICHNESS_COLUMN,
             readability_col=READABILITY_COLUMN, update_mode=update_mode,
             window_size=window_size, error_counter=error_counter,
-            language_col=LANGUAGE_COLUMN,
+            language_col=LANGUAGE_COLUMN, config_name=config_name,
         ),
         batch_size=batch_size,
         description="[cyan]Computing metrics",
@@ -399,6 +423,8 @@ def report_counters(error_counter: Dict[str, int], window_size: int) -> None:
          f"words/sentence) — {READABILITY_COLUMN} stored as None."),
         ("readability_not_french", "ℹ",
          f"non-French texts: {READABILITY_COLUMN} stored as None (the French Flesch formula does not apply)."),
+        ("readability_transcript", "ℹ",
+         f"transcripts: {READABILITY_COLUMN} stored as None (a speech model placed their full stops)."),
         ("readability_failed", "⚠", "readability failures (stored as None, retried next run)."),
     )
     for key, icon, message in messages:
@@ -480,6 +506,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         display_text_stats(ds[TEXT_COLUMN], TEXT_COLUMN, console=console)
         processed, error_counter = compute_metrics(
             ds, update_mode=update_mode, window_size=args.window_size, batch_size=args.batch_size,
+            config_name=config_name,
         )
         report_counters(error_counter, args.window_size)
         processed = reorder_columns_after(processed, METRIC_COLUMNS, "nb_mots", console=console)

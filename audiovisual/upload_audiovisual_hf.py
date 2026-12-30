@@ -59,6 +59,7 @@ from iwac_common.field_mappers import (
     visibility_metadata,
     countries_from_item_sets,
     extract_added_date,
+    get_annotation_titles,
     get_display_titles,
     get_literal_values,
     get_resource_ids,
@@ -70,6 +71,7 @@ from iwac_common.field_mappers import (
     parse_pub_date,
 )
 from iwac_common.text_utils import count_words
+from iwac_common.transcripts import spoken_text
 from iwac_common.upload_runner import UploadSpec, run_upload
 from iwac_common.schema import COUNTRY_ITEM_SETS
 from country_mapper import get_country_from_outlets
@@ -211,12 +213,13 @@ async def map_audiovisual_document(item: Dict[str, Any], api: OmekaApiClient) ->
     added_date = extract_added_date(item)
 
     # Full text / transcription (bibo:content), kept as the OCR column to
-    # match the other content subsets. Sparse and growing: transcription is a
-    # separate opt-in pass, not part of ingest, so most rows have none and
-    # ``nb_mots`` is 0 for them. ``OCR_is_public`` drives the per-row masking
-    # in publish_public.py; every upload here targets the PRIVATE repo.
+    # match the other content subsets. Transcription is a separate opt-in pass,
+    # not part of ingest, so ``nb_mots`` is 0 where there is none; elsewhere it
+    # counts the words spoken, not the timestamps, notes and speaker labels.
+    # ``OCR_is_public`` drives the per-row masking in publish_public.py; every
+    # upload here targets the PRIVATE repo.
     content_text = get_value(item, "bibo:content")
-    nb_mots = count_words(content_text, language=get_value(item, "dcterms:language"))
+    nb_mots = count_words(spoken_text(content_text), language=get_value(item, "dcterms:language"))
 
     extent = get_literal_values(item, "dcterms:extent")
     pub_date = get_value(item, "dcterms:date")
@@ -289,6 +292,10 @@ async def map_audiovisual_document(item: Dict[str, Any], api: OmekaApiClient) ->
         "language": get_value(item, "dcterms:language"),
         "source": get_value(item, "dcterms:source"),
         "OCR": content_text,
+        # The model that wrote the transcript, from the annotation on
+        # bibo:content; empty where Omeka records none.
+        "transcription_model": get_annotation_titles(
+            item, "bibo:content", "iwac:transcriptionModel"),
         "nb_mots": nb_mots,
         "OCR_is_public": is_content_public(item),
     }

@@ -171,6 +171,8 @@
     "language",
     "source",
     "OCR",
+    "transcription_model",
+    "embedding_OCR",
     "nb_mots",
     "Richesse_Lexicale_OCR",
     "Lisibilite_OCR",

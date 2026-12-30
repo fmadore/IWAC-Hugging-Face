@@ -78,6 +78,7 @@ SUBSETS: dict[str, SubsetDefinition] = {
     ),
     "audiovisual": SubsetDefinition(
         "audiovisual", (38,), ("OCR", "lemma_text", "lemma_nostop"),
+        {"embedding_OCR": 768},
         int_columns=(*_HIJRI, "pub_year", "duration_seconds", "nb_mots"),
     ),
     "documents": SubsetDefinition(
@@ -132,7 +133,8 @@ DERIVED_FROM: dict[str, dict[str, tuple[str, ...]]] = {
         "pub_date": _HIJRI,
     },
     "audiovisual": {
-        "OCR": (*_LEMMAS, *_OCR_METRICS),
+        "OCR": ("embedding_OCR", *_LEMMAS, *_OCR_METRICS),
+        "title": ("embedding_OCR",),
         "language": (*_LEMMAS, *_OCR_METRICS),
         "pub_date": _HIJRI,
     },
@@ -189,7 +191,7 @@ SOURCE_FIELD_COLUMNS = {
     "bibo:numPages": ("nb_pages",),
     "fabio:hasURL": ("URL",),
     "dcterms:source": ("source",),
-    "bibo:content": ("OCR",),
+    "bibo:content": ("OCR", "transcription_model"),
     "bibo:issue": ("issue",),
     "dcterms:tableOfContents": ("tableOfContents",),
     "dcterms:contributor": ("contributor",),
@@ -283,7 +285,8 @@ SOURCE_PRIVACY_COLUMNS: dict[str, frozenset[str]] = {
         *_HIJRI, "identifier", "iiif_manifest", "is_part_of", "issue", "language",
         "medium", "pub_date", "pub_date_precision", "pub_year", "publisher",
         "publisher_ids", *_RIGHTS, "source", "source_type", "spatial", "spatial_ids",
-        "subject", "subject_ids", "thumbnail", "title", "type", "volume",
+        "subject", "subject_ids", "thumbnail", "title", "transcription_model", "type",
+        "volume",
     }),
     "images": frozenset({
         "coordinates", "creator", "creator_ids", "description", *_HIJRI, "identifier",
